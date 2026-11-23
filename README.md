@@ -77,3 +77,18 @@ Do not enter real customer details, staff credentials, payment references, or fi
 ## Project status
 
 This repository is the source of truth for Project Genesis. The live dashboard preview is a design/demo surface only; it must not be mistaken for the operational salon POS.
+
+
+## Reception POS design prototype
+
+Open **[Reception POS](./pos.html)** for the companion front-desk workflow design. It includes:
+- Staff sign-in and cashier session start
+- Main Menu with session totals
+- Order Entry with service, barber, quantity and payment method
+- One **Save and New** action that saves the order and opens receipt printing
+- Original and duplicate receipt copy labels
+- Administrator PIN + mandatory reason for VOID actions
+- Editable barber names in Back Office
+- Cashier Out with cashier-session and whole-day summary layouts
+
+This is a clickable front-end design prototype only. Its demo PINs and browser-held records are not secure, durable, or suitable for real operations. The reception POS and management dashboard are not yet connected to a shared database. The next phase is to finish reviewing and approving the screens, then design the secure backend and connect both interfaces.
