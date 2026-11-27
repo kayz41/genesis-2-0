@@ -1,6 +1,6 @@
 -- Project Genesis Phase 2: initial PostgreSQL schema
 -- SAFE PREPARATION ONLY: this file has NOT been executed against Neon.
--- Apply to the isolated Preview branch first, after review and backup.
+-- Apply to the isolated Preview branch only after review.
 
 BEGIN;
 
@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS employees (
   phone text,
   email text,
   active boolean NOT NULL DEFAULT true,
+  permissions jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT employees_pin_fingerprint_unique UNIQUE (pin_fingerprint)
@@ -21,6 +22,17 @@ CREATE TABLE IF NOT EXISTS employees (
 
 CREATE UNIQUE INDEX IF NOT EXISTS employees_full_name_ci_unique
   ON employees (lower(trim(first_name)), lower(trim(last_name)));
+
+CREATE TABLE IF NOT EXISTS stylists (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  display_name text NOT NULL CHECK (length(trim(display_name)) > 0),
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS stylists_display_name_ci_unique
+  ON stylists (lower(trim(display_name)));
 
 CREATE TABLE IF NOT EXISTS service_categories (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -84,7 +96,7 @@ CREATE TABLE IF NOT EXISTS orders (
   status text NOT NULL CHECK (status IN ('pending', 'paid', 'void')),
   cashier_employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
   cashier_name_snapshot text,
-  stylist_employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
+  stylist_id uuid REFERENCES stylists(id) ON DELETE SET NULL,
   stylist_name_snapshot text,
   cashier_session_id uuid REFERENCES cashier_sessions(id) ON DELETE SET NULL,
   subtotal_ugx integer NOT NULL DEFAULT 0 CHECK (subtotal_ugx >= 0),
@@ -110,7 +122,7 @@ CREATE TABLE IF NOT EXISTS order_items (
   unit_price_ugx integer NOT NULL CHECK (unit_price_ugx >= 0),
   quantity integer NOT NULL CHECK (quantity > 0),
   line_total_ugx integer NOT NULL CHECK (line_total_ugx >= 0),
-  stylist_employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
+  stylist_id uuid REFERENCES stylists(id) ON DELETE SET NULL,
   stylist_name_snapshot text,
   modifiers_snapshot jsonb NOT NULL DEFAULT '[]'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
