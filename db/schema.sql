@@ -1,0 +1,149 @@
+-- Project Genesis Phase 2: initial PostgreSQL schema
+-- SAFE PREPARATION ONLY: this file has NOT been executed against Neon.
+-- Apply to the isolated Preview branch first, after review and backup.
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS employees (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  first_name text NOT NULL CHECK (length(trim(first_name)) > 0),
+  last_name text NOT NULL CHECK (length(trim(last_name)) > 0),
+  role text NOT NULL CHECK (role IN ('cashier', 'admin')),
+  pin_hash text NOT NULL,
+  pin_fingerprint text NOT NULL,
+  phone text,
+  email text,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT employees_pin_fingerprint_unique UNIQUE (pin_fingerprint)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS employees_full_name_ci_unique
+  ON employees (lower(trim(first_name)), lower(trim(last_name)));
+
+CREATE TABLE IF NOT EXISTS service_categories (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL,
+  active boolean NOT NULL DEFAULT true,
+  sort_order integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS service_categories_name_ci_unique
+  ON service_categories (lower(trim(name)));
+
+CREATE TABLE IF NOT EXISTS services (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  category_id uuid REFERENCES service_categories(id) ON DELETE RESTRICT,
+  name text NOT NULL CHECK (length(trim(name)) > 0),
+  price_ugx integer NOT NULL CHECK (price_ugx >= 0),
+  prompt_for_price boolean NOT NULL DEFAULT false,
+  prompt_for_quantity boolean NOT NULL DEFAULT false,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (price_ugx > 0 OR prompt_for_price = true)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS services_name_ci_unique
+  ON services (lower(trim(name)));
+
+CREATE INDEX IF NOT EXISTS services_category_active_idx
+  ON services (category_id, active);
+
+CREATE TABLE IF NOT EXISTS salon_settings (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton = true),
+  salon_name text NOT NULL DEFAULT 'Genesis – Salon de Styles',
+  address text,
+  city text,
+  region text,
+  phone_number text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS cashier_sessions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
+  employee_name_snapshot text NOT NULL,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  ended_at timestamptz,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+  CHECK ((status = 'open' AND ended_at IS NULL) OR (status = 'closed' AND ended_at IS NOT NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS cashier_sessions_one_open_idx
+  ON cashier_sessions ((status))
+  WHERE status = 'open';
+
+CREATE TABLE IF NOT EXISTS orders (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_number text NOT NULL UNIQUE,
+  ticket_number text NOT NULL UNIQUE,
+  status text NOT NULL CHECK (status IN ('pending', 'paid', 'void')),
+  cashier_employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
+  cashier_name_snapshot text,
+  stylist_employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
+  stylist_name_snapshot text,
+  cashier_session_id uuid REFERENCES cashier_sessions(id) ON DELETE SET NULL,
+  subtotal_ugx integer NOT NULL DEFAULT 0 CHECK (subtotal_ugx >= 0),
+  discount_ugx integer NOT NULL DEFAULT 0 CHECK (discount_ugx >= 0),
+  total_ugx integer NOT NULL DEFAULT 0 CHECK (total_ugx >= 0),
+  paid_ugx integer NOT NULL DEFAULT 0 CHECK (paid_ugx >= 0),
+  void_reason text,
+  voided_by_name_snapshot text,
+  voided_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS orders_status_created_idx ON orders (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS orders_cashier_created_idx ON orders (cashier_employee_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS order_items (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+  service_id uuid REFERENCES services(id) ON DELETE SET NULL,
+  service_name_snapshot text NOT NULL,
+  category_name_snapshot text,
+  unit_price_ugx integer NOT NULL CHECK (unit_price_ugx >= 0),
+  quantity integer NOT NULL CHECK (quantity > 0),
+  line_total_ugx integer NOT NULL CHECK (line_total_ugx >= 0),
+  stylist_employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
+  stylist_name_snapshot text,
+  modifiers_snapshot jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS order_items_order_idx ON order_items (order_id);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+  amount_ugx integer NOT NULL CHECK (amount_ugx > 0),
+  tendered_ugx integer NOT NULL CHECK (tendered_ugx >= amount_ugx),
+  change_ugx integer NOT NULL DEFAULT 0 CHECK (change_ugx >= 0),
+  method text NOT NULL CHECK (method IN ('cash', 'mobile_money', 'card', 'split')),
+  received_by_employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
+  received_by_name_snapshot text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS payments_order_created_idx ON payments (order_id, created_at);
+
+CREATE TABLE IF NOT EXISTS audit_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  actor_employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
+  actor_name_snapshot text NOT NULL,
+  action text NOT NULL,
+  entity_type text NOT NULL,
+  entity_id text,
+  details jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS audit_events_created_idx ON audit_events (created_at DESC);
+CREATE INDEX IF NOT EXISTS audit_events_entity_idx ON audit_events (entity_type, entity_id);
+
+COMMIT;
