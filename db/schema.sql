@@ -1,8 +1,11 @@
--- Project Genesis Phase 2: initial PostgreSQL schema
+-- Project Genesis Phase 2: Preview database foundation
+-- Reviewed against the current Reception POS prototype (pos.html).
 -- SAFE PREPARATION ONLY: this file has NOT been executed against Neon.
--- Apply to the isolated Preview branch only after review.
+-- Apply to the isolated Neon Preview branch only after final review.
 
 BEGIN;
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TABLE IF NOT EXISTS employees (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -10,19 +13,18 @@ CREATE TABLE IF NOT EXISTS employees (
   last_name text NOT NULL CHECK (length(trim(last_name)) > 0),
   role text NOT NULL CHECK (role IN ('cashier', 'admin')),
   pin_hash text NOT NULL,
-  pin_fingerprint text NOT NULL,
+  pin_fingerprint text NOT NULL UNIQUE,
   phone text,
   email text,
   active boolean NOT NULL DEFAULT true,
   permissions jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT employees_pin_fingerprint_unique UNIQUE (pin_fingerprint)
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
-
 CREATE UNIQUE INDEX IF NOT EXISTS employees_full_name_ci_unique
   ON employees (lower(trim(first_name)), lower(trim(last_name)));
 
+-- Stylists are distinct from employee login accounts, matching the current barber list.
 CREATE TABLE IF NOT EXISTS stylists (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   display_name text NOT NULL CHECK (length(trim(display_name)) > 0),
@@ -30,19 +32,17 @@ CREATE TABLE IF NOT EXISTS stylists (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-
 CREATE UNIQUE INDEX IF NOT EXISTS stylists_display_name_ci_unique
   ON stylists (lower(trim(display_name)));
 
 CREATE TABLE IF NOT EXISTS service_categories (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  name text NOT NULL,
+  name text NOT NULL CHECK (length(trim(name)) > 0),
   active boolean NOT NULL DEFAULT true,
   sort_order integer NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-
 CREATE UNIQUE INDEX IF NOT EXISTS service_categories_name_ci_unique
   ON service_categories (lower(trim(name)));
 
@@ -58,10 +58,8 @@ CREATE TABLE IF NOT EXISTS services (
   updated_at timestamptz NOT NULL DEFAULT now(),
   CHECK (price_ugx > 0 OR prompt_for_price = true)
 );
-
 CREATE UNIQUE INDEX IF NOT EXISTS services_name_ci_unique
   ON services (lower(trim(name)));
-
 CREATE INDEX IF NOT EXISTS services_category_active_idx
   ON services (category_id, active);
 
@@ -75,6 +73,7 @@ CREATE TABLE IF NOT EXISTS salon_settings (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Current Reception POS enforces one open cashier session globally.
 CREATE TABLE IF NOT EXISTS cashier_sessions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
@@ -84,34 +83,37 @@ CREATE TABLE IF NOT EXISTS cashier_sessions (
   status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
   CHECK ((status = 'open' AND ended_at IS NULL) OR (status = 'closed' AND ended_at IS NOT NULL))
 );
-
 CREATE UNIQUE INDEX IF NOT EXISTS cashier_sessions_one_open_idx
-  ON cashier_sessions ((status))
-  WHERE status = 'open';
+  ON cashier_sessions ((status)) WHERE status = 'open';
 
+-- Keep the existing GN-#### reference as text; do not replace historical numbering.
 CREATE TABLE IF NOT EXISTS orders (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_number text NOT NULL UNIQUE,
   ticket_number text NOT NULL UNIQUE,
-  status text NOT NULL CHECK (status IN ('pending', 'paid', 'void')),
+  status text NOT NULL CHECK (status IN ('pending', 'settled', 'combined', 'void')),
   cashier_employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
-  cashier_name_snapshot text,
-  stylist_id uuid REFERENCES stylists(id) ON DELETE SET NULL,
-  stylist_name_snapshot text,
+  cashier_name_snapshot text NOT NULL,
   cashier_session_id uuid REFERENCES cashier_sessions(id) ON DELETE SET NULL,
   subtotal_ugx integer NOT NULL DEFAULT 0 CHECK (subtotal_ugx >= 0),
-  discount_ugx integer NOT NULL DEFAULT 0 CHECK (discount_ugx >= 0),
+  gratuity_ugx integer NOT NULL DEFAULT 0 CHECK (gratuity_ugx >= 0),
   total_ugx integer NOT NULL DEFAULT 0 CHECK (total_ugx >= 0),
-  paid_ugx integer NOT NULL DEFAULT 0 CHECK (paid_ugx >= 0),
+  amount_paid_ugx integer NOT NULL DEFAULT 0 CHECK (amount_paid_ugx >= 0),
+  balance_ugx integer NOT NULL DEFAULT 0 CHECK (balance_ugx >= 0),
+  change_ugx integer NOT NULL DEFAULT 0 CHECK (change_ugx >= 0),
+  payment_summary text,
+  payment_reference text,
+  split_from_order_id uuid REFERENCES orders(id) ON DELETE RESTRICT,
+  combined_into_order_id uuid REFERENCES orders(id) ON DELETE RESTRICT,
   void_reason text,
   voided_by_name_snapshot text,
   voided_at timestamptz,
+  occurred_at timestamptz NOT NULL DEFAULT now(),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-
-CREATE INDEX IF NOT EXISTS orders_status_created_idx ON orders (status, created_at DESC);
-CREATE INDEX IF NOT EXISTS orders_cashier_created_idx ON orders (cashier_employee_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS orders_status_created_idx ON orders (status, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS orders_cashier_created_idx ON orders (cashier_employee_id, occurred_at DESC);
 
 CREATE TABLE IF NOT EXISTS order_items (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -124,24 +126,27 @@ CREATE TABLE IF NOT EXISTS order_items (
   line_total_ugx integer NOT NULL CHECK (line_total_ugx >= 0),
   stylist_id uuid REFERENCES stylists(id) ON DELETE SET NULL,
   stylist_name_snapshot text,
+  is_voided boolean NOT NULL DEFAULT false,
+  void_reason text,
   modifiers_snapshot jsonb NOT NULL DEFAULT '[]'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-
 CREATE INDEX IF NOT EXISTS order_items_order_idx ON order_items (order_id);
 
+-- Payment rows preserve partial payments and the existing POS payment labels.
 CREATE TABLE IF NOT EXISTS payments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
   amount_ugx integer NOT NULL CHECK (amount_ugx > 0),
   tendered_ugx integer NOT NULL CHECK (tendered_ugx >= amount_ugx),
   change_ugx integer NOT NULL DEFAULT 0 CHECK (change_ugx >= 0),
-  method text NOT NULL CHECK (method IN ('cash', 'mobile_money', 'card', 'split')),
+  method text NOT NULL CHECK (method IN (
+    'Cash', 'MTN Mobile Money', 'Airtel Money', 'Card', 'Cheque', 'Gift Card'
+  )),
   received_by_employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
   received_by_name_snapshot text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-
 CREATE INDEX IF NOT EXISTS payments_order_created_idx ON payments (order_id, created_at);
 
 CREATE TABLE IF NOT EXISTS audit_events (
@@ -154,7 +159,6 @@ CREATE TABLE IF NOT EXISTS audit_events (
   details jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-
 CREATE INDEX IF NOT EXISTS audit_events_created_idx ON audit_events (created_at DESC);
 CREATE INDEX IF NOT EXISTS audit_events_entity_idx ON audit_events (entity_type, entity_id);
 
