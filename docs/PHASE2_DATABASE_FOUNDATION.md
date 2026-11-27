@@ -6,7 +6,7 @@
 - Neon region recorded by Vercel: `iad1` (US East).
 - Neon integration metadata reports Neon Auth enabled. Genesis employee PIN authentication is a separate app requirement; do not wire Genesis to Neon Auth without a separate design decision.
 - This branch is based on `backup/pre-backoffice-phase2-2026-11-27`.
-- No SQL has been run and no application source files have been changed.
+- `db/schema.sql` was revised on 2026-11-27 after inspecting `pos.html`; it remains an unapplied draft. No SQL has been run and no Reception POS source files have been changed.
 
 ## Repository and application entry points verified
 - `index.html` is the root management-dashboard preview and Vercel's static root entry point.
@@ -33,7 +33,7 @@ The separate `genesis-full-demo.html` contains a catalogue object, an in-memory 
 - `service_categories` and `services`: category links, integer UGX prices, prompt flags, and soft-disable state.
 - `salon_settings`: singleton salon information record.
 - `cashier_sessions`: sign-in/out history and employee-name snapshot.
-- `orders`, `order_items`, `payments`: transactional records with immutable name/price snapshots so later catalogue edits do not rewrite historical receipts.
+- `orders`, `order_items`, `payments`: transactional records aligned with the current POS statuses (`pending`, `settled`, `combined`, `void`), GN-style text references, gratuity, partial payments, tender/change, split/combine links, existing payment labels, and immutable name/price snapshots.
 - `audit_events`: append-only event records. Never include PINs, PIN hashes, fingerprints, passwords, or connection strings in audit details.
 
 ## Security and invariants required in application/server code
@@ -58,3 +58,20 @@ The separate `genesis-full-demo.html` contains a catalogue object, an in-memory 
 
 ## Data-loss limitation
 The current prototype's orders, payments, sessions, and audit events are volatile browser memory. They cannot be recovered from Neon or GitHub after a refresh unless separately exported from a still-running browser session. Do not claim an automatic migration of historical demo transactions is possible.
+
+
+## POS compatibility review — 2026-11-27
+The schema draft was updated to match verified current Reception POS behaviour:
+- Cashier sessions have one globally open session at a time, matching the current sign-in flow.
+- Order statuses include pending, settled, combined, and void; the order/ticket references remain text so existing GN-style numbering is not forced into a numeric sequence.
+- Orders preserve gratuity, partial paid/balance amounts, change, payment summary/reference, split lineage, and combined-order lineage.
+- Payment methods preserve the existing labels: Cash, MTN Mobile Money, Airtel Money, Card, Cheque, and Gift Card.
+- Order items preserve service name/category/price, quantity, stylist name, and void state as snapshots.
+- Stylists remain separate from employee login accounts.
+- This is still only a proposed schema. It has not been executed, seeded, or connected to the POS UI.
+
+## Remaining migration gates
+1. Confirm schema in Neon Preview SQL Editor and execute only after the owner reviews the exact SQL and confirms the Preview branch is selected.
+2. Verify table/index/constraint creation using read-only catalog queries.
+3. Implement and test server-side employee/service endpoints before adding browser calls.
+4. Only then wire Back Office panels to those endpoints. Do not change order settlement, receipts, reports, or Production during this step.
