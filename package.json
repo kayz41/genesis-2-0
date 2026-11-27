@@ -1,0 +1,12 @@
+{
+  "name": "project-genesis",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Genesis salon POS and management dashboard",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "1.2.1"
+  }
+}
