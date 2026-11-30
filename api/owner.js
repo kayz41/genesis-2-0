@@ -11,7 +11,7 @@ module.exports = async function handler(req, res) {
     const sql = getSql();
     const actor = await requireEmployee(req, sql);
     if (!actor) return jsonError(res, 401, "Sign-in required");
-    if (!actor.is_owner) return jsonError(res, 403, "Only the salon owner can manage staff PINs and accounts");
+    if (!actor.is_owner && actor.role !== "admin") return jsonError(res, 403, "Administrator access required");
     const actorName = actor.first_name + " " + actor.last_name;
 
     if (req.method === "GET") {
@@ -21,6 +21,7 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ ok: true, employees });
     }
 
+    if (!actor.is_owner) return jsonError(res, 403, "Only the owner can create staff accounts, assign or revoke PINs, or change roles and permissions");
     const body = req.body || {};
     if (body.action === "create-employee") {
       const { firstName, lastName, role, pin } = body;
