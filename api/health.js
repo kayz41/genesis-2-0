@@ -1,5 +1,4 @@
-const { neon } = require("@neondatabase/serverless");
-const { getDatabaseUrl } = require("./_lib/security");
+const { getSql } = require("./_lib/security");
 
 module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
@@ -10,13 +9,12 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
 
-  const connectionString = getDatabaseUrl();
-  if (!connectionString) {
+  let sql;
+  try { sql = getSql(); } catch {
     return res.status(503).json({ ok: false, error: "Database configuration unavailable" });
   }
 
   try {
-    const sql = neon(connectionString);
     const rows = await sql`SELECT 1 AS database_ok`;
 
     if (!rows || rows[0]?.database_ok !== 1) {
