@@ -8,8 +8,12 @@ function requiredSecret(name, minimum = 32) {
   if (!value || Buffer.byteLength(value, "utf8") < minimum) throw new Error("Missing server secret: " + name);
   return value;
 }
+function getDatabaseUrl() {
+  // Preview must fail closed: never fall back to the Production DATABASE_URL.
+  return process.env.VERCEL_ENV === "preview" ? process.env.GENESIS_DATABASE_URL : process.env.DATABASE_URL;
+}
 function getSql() {
-  const url = process.env.VERCEL_ENV === "preview" ? process.env.GENESIS_DATABASE_URL : process.env.DATABASE_URL;
+  const url = getDatabaseUrl();
   if (!url) throw new Error("Database configuration unavailable");
   const { neon } = require("@neondatabase/serverless");
   return neon(url);
@@ -84,4 +88,4 @@ async function requirePermission(req, sql, area) {
 
 function validPin(pin) { return typeof pin === "string" && /^[0-9]{4,12}$/.test(pin); }
 function jsonError(res, status, error) { return res.status(status).json({ ok: false, error }); }
-module.exports = { getSql, requiredSecret, pinFingerprint, hashPin, verifyPin, readCookie, cookieHeader, tokenHash, createSession, requireEmployee, requirePermission, effectivePermissions, ACCESS_AREAS, validPin, jsonError, SESSION_COOKIE };
+module.exports = { getDatabaseUrl, getSql, requiredSecret, pinFingerprint, hashPin, verifyPin, readCookie, cookieHeader, tokenHash, createSession, requireEmployee, requirePermission, effectivePermissions, ACCESS_AREAS, validPin, jsonError, SESSION_COOKIE };
