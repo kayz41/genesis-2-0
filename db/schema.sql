@@ -12,8 +12,9 @@ CREATE TABLE IF NOT EXISTS employees (
   first_name text NOT NULL CHECK (length(trim(first_name)) > 0),
   last_name text NOT NULL CHECK (length(trim(last_name)) > 0),
   role text NOT NULL CHECK (role IN ('cashier', 'admin')),
-  pin_hash text NOT NULL,
-  pin_fingerprint text NOT NULL UNIQUE,
+  is_owner boolean NOT NULL DEFAULT false,
+  pin_hash text,
+  pin_fingerprint text UNIQUE,
   phone text,
   email text,
   active boolean NOT NULL DEFAULT true,
@@ -161,5 +162,19 @@ CREATE TABLE IF NOT EXISTS audit_events (
 );
 CREATE INDEX IF NOT EXISTS audit_events_created_idx ON audit_events (created_at DESC);
 CREATE INDEX IF NOT EXISTS audit_events_entity_idx ON audit_events (entity_type, entity_id);
+
+-- Server-side sessions store only a one-way hash of the browser token.
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  token_hash text NOT NULL UNIQUE,
+  employee_id uuid NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  expires_at timestamptz NOT NULL,
+  revoked_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS auth_sessions_employee_idx
+  ON auth_sessions (employee_id, expires_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS employees_single_active_owner_idx
+  ON employees (is_owner) WHERE is_owner = true AND active = true;
 
 COMMIT;
