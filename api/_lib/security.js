@@ -46,16 +46,16 @@ function tokenHash(token) { return crypto.createHash("sha256").update(token).dig
 async function createSession(sql, employeeId) {
   const token = crypto.randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000);
-  await sql\`INSERT INTO auth_sessions (token_hash, employee_id, expires_at) VALUES (\${tokenHash(token)}, \${employeeId}, \${expiresAt.toISOString()})\`;
+  await sql`INSERT INTO auth_sessions (token_hash, employee_id, expires_at) VALUES (${tokenHash(token)}, ${employeeId}, ${expiresAt.toISOString()})`;
   return token;
 }
 async function requireEmployee(req, sql) {
   const token = readCookie(req, SESSION_COOKIE);
   if (!token) return null;
-  const rows = await sql\`SELECT e.id, e.first_name, e.last_name, e.role, e.is_owner, e.active
+  const rows = await sql`SELECT e.id, e.first_name, e.last_name, e.role, e.is_owner, e.active
     FROM auth_sessions s JOIN employees e ON e.id = s.employee_id
-    WHERE s.token_hash = \${tokenHash(token)} AND s.revoked_at IS NULL
-      AND s.expires_at > now() AND e.active = true LIMIT 1\`;
+    WHERE s.token_hash = ${tokenHash(token)} AND s.revoked_at IS NULL
+      AND s.expires_at > now() AND e.active = true LIMIT 1`;
   return rows[0] || null;
 }
 function validPin(pin) { return typeof pin === "string" && /^[0-9]{4,12}$/.test(pin); }
