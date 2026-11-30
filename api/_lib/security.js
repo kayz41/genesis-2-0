@@ -58,6 +58,30 @@ async function requireEmployee(req, sql) {
       AND s.expires_at > now() AND e.active = true LIMIT 1`;
   return rows[0] || null;
 }
+
+const ACCESS_AREAS = Object.freeze([
+  "backoffice", "reports", "cashier", "orders", "services",
+  "stylists", "employees", "settings", "audit", "void"
+]);
+function effectivePermissions(employee) {
+  if (!employee) return {};
+  if (employee.is_owner) return Object.fromEntries(ACCESS_AREAS.map((key) => [key, true]));
+  if (employee.role === "admin") {
+    return Object.fromEntries(ACCESS_AREAS.map((key) => [key, true]));
+  }
+  const raw = employee.permissions && typeof employee.permissions === "object" ? employee.permissions : {};
+  return Object.fromEntries(ACCESS_AREAS.map((key) => [key, raw[key] === true]));
+}
+async function requirePermission(req, sql, area) {
+  const employee = await requireEmployee(req, sql);
+  if (!employee) return { employee: null, allowed: false };
+  if (employee.is_owner) return { employee, allowed: true };
+  if (employee.role === "admin") return { employee, allowed: true };
+  const rows = await sql`SELECT permissions FROM employees WHERE id = ${employee.id} AND active = true LIMIT 1`;
+  const permissions = effectivePermissions({ ...employee, permissions: rows[0]?.permissions });
+  return { employee, allowed: permissions[area] === true };
+}
+
 function validPin(pin) { return typeof pin === "string" && /^[0-9]{4,12}$/.test(pin); }
 function jsonError(res, status, error) { return res.status(status).json({ ok: false, error }); }
-module.exports = { getSql, requiredSecret, pinFingerprint, hashPin, verifyPin, readCookie, cookieHeader, tokenHash, createSession, requireEmployee, validPin, jsonError, SESSION_COOKIE };
+module.exports = { getSql, requiredSecret, pinFingerprint, hashPin, verifyPin, readCookie, cookieHeader, tokenHash, createSession, requireEmployee, requirePermission, effectivePermissions, ACCESS_AREAS, validPin, jsonError, SESSION_COOKIE };
