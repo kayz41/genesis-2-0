@@ -1,6 +1,5 @@
 const crypto = require("node:crypto");
 const { promisify } = require("node:util");
-const { neon } = require("@neondatabase/serverless");
 const scrypt = promisify(crypto.scrypt);
 const SESSION_COOKIE = "genesis_session";
 
@@ -12,6 +11,7 @@ function requiredSecret(name, minimum = 32) {
 function getSql() {
   const url = process.env.VERCEL_ENV === "preview" ? process.env.GENESIS_DATABASE_URL : process.env.DATABASE_URL;
   if (!url) throw new Error("Database configuration unavailable");
+  const { neon } = require("@neondatabase/serverless");
   return neon(url);
 }
 function pinFingerprint(pin) {
