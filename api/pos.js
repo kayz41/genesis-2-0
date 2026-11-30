@@ -162,31 +162,31 @@ module.exports = async function handler(req, res) {
           !money(tendered) || tendered < amount || !PAYMENT_METHODS.includes(method)) {
         return jsonError(res, 400, "Enter a valid payment amount, tender and method");
       }
-      const orderRows = await sql`SELECT id, status, balance_ugx FROM orders WHERE id = ${orderId} FOR UPDATE`;
-      const order = orderRows[0];
-      if (!order || order.status === "void") return jsonError(res, 404, "Order not found or is void");
-      if (amount > Number(order.balance_ugx)) return jsonError(res, 409, "Payment exceeds the outstanding balance");
       const change = method === "Cash" ? tendered - amount : 0;
-      const paid = Number(order.balance_ugx) - amount;
-      const nextStatus = paid === 0 ? "settled" : "pending";
       const paymentId = crypto.randomUUID();
-      const results = await sql.transaction([
-        sql`INSERT INTO payments
-          (id, order_id, amount_ugx, tendered_ugx, change_ugx, method, received_by_employee_id, received_by_name_snapshot)
-          VALUES (${paymentId}, ${orderId}, ${amount}, ${tendered}, ${change}, ${method}, ${actor.id}, ${actorName(actor)})`,
-        sql`UPDATE orders SET amount_paid_ugx = amount_paid_ugx + ${amount},
-          balance_ugx = balance_ugx - ${amount}, change_ugx = change_ugx + ${change},
-          status = CASE WHEN balance_ugx - ${amount} = 0 THEN 'settled' ELSE 'pending' END,
-          payment_summary = ${method}, updated_at = now()
+      // One PostgreSQL statement makes balance deduction, payment insertion and audit atomic.
+      const result = await sql`WITH updated AS (
+          UPDATE orders SET amount_paid_ugx = amount_paid_ugx + ${amount},
+            balance_ugx = balance_ugx - ${amount}, change_ugx = change_ugx + ${change},
+            status = CASE WHEN balance_ugx - ${amount} = 0 THEN 'settled' ELSE 'pending' END,
+            payment_summary = ${method}, updated_at = now()
           WHERE id = ${orderId} AND status <> 'void' AND balance_ugx >= ${amount}
-          RETURNING id, amount_paid_ugx, balance_ugx, change_ugx, status`,
-        sql`INSERT INTO audit_events
-          (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
-          VALUES (${actor.id}, ${actorName(actor)}, 'PAYMENT_RECEIVED', 'order', ${orderId},
-            jsonb_build_object('amountUgx', ${amount}, 'method', ${method}))`
-      ]);
-      if (!results[1].length) return jsonError(res, 409, "Order balance changed; refresh and try again");
-      return res.status(201).json({ ok: true, paymentId, order: results[1][0] });
+          RETURNING id, amount_paid_ugx, balance_ugx, change_ugx, status
+        ), inserted AS (
+          INSERT INTO payments
+            (id, order_id, amount_ugx, tendered_ugx, change_ugx, method, received_by_employee_id, received_by_name_snapshot)
+          SELECT ${paymentId}, id, ${amount}, ${tendered}, ${change}, ${method}, ${actor.id}, ${actorName(actor)}
+          FROM updated RETURNING id
+        ), logged AS (
+          INSERT INTO audit_events
+            (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
+          SELECT ${actor.id}, ${actorName(actor)}, 'PAYMENT_RECEIVED', 'order', id,
+            jsonb_build_object('amountUgx', ${amount}, 'method', ${method})
+          FROM updated RETURNING id
+        )
+        SELECT updated.* FROM updated JOIN inserted ON true JOIN logged ON true`;
+      if (!result.length) return jsonError(res, 409, "Order not found, void, or balance changed; refresh and try again");
+      return res.status(201).json({ ok: true, paymentId, order: result[0] });
     }
     if (action === "void-order") {
       const { orderId, reason } = body;
