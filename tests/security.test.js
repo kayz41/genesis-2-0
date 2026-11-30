@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validPin, effectivePermissions, ACCESS_AREAS } = require("../api/_lib/security");
+const { validPin, effectivePermissions, ACCESS_AREAS, getDatabaseUrl, cookieHeader } = require("../api/_lib/security");
 
 test("PIN validation accepts 4–12 numeric digits only", () => {
   for (const pin of ["1234", "0000", "123456789012"]) assert.equal(validPin(pin), true);
@@ -24,4 +24,29 @@ test("cashier permissions are explicitly opt-in", () => {
 
 test("missing employee receives no permissions", () => {
   assert.deepEqual(effectivePermissions(null), {});
+});
+
+test("Preview database selection never falls back to Production DATABASE_URL", () => {
+  const oldEnv = { ...process.env };
+  try {
+    process.env.VERCEL_ENV = "preview";
+    process.env.DATABASE_URL = "postgres://production";
+    delete process.env.GENESIS_DATABASE_URL;
+    assert.equal(getDatabaseUrl(), undefined);
+    process.env.GENESIS_DATABASE_URL = "postgres://preview";
+    assert.equal(getDatabaseUrl(), "postgres://preview");
+    process.env.VERCEL_ENV = "production";
+    assert.equal(getDatabaseUrl(), "postgres://production");
+  } finally {
+    for (const key of ["VERCEL_ENV", "DATABASE_URL", "GENESIS_DATABASE_URL"]) delete process.env[key];
+    for (const key of ["VERCEL_ENV", "DATABASE_URL", "GENESIS_DATABASE_URL"]) if (oldEnv[key] !== undefined) process.env[key] = oldEnv[key];
+  }
+});
+
+test("session cookie is HttpOnly, Secure and SameSite Strict", () => {
+  const header = cookieHeader("opaque-token", 60);
+  assert.match(header, /HttpOnly/);
+  assert.match(header, /Secure/);
+  assert.match(header, /SameSite=Strict/);
+  assert.match(header, /Max-Age=60/);
 });
