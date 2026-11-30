@@ -1,4 +1,5 @@
 const { neon } = require("@neondatabase/serverless");
+const { getDatabaseUrl } = require("./_lib/security");
 
 const REQUIRED_TABLES = [
   "employees",
@@ -20,10 +21,7 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
 
- const connectionString =
-  process.env.VERCEL_ENV === "preview"
-    ? process.env.GENESIS_DATABASE_URL
-    : process.env.DATABASE_URL;
+  const connectionString = getDatabaseUrl();
   if (!connectionString) {
     return res.status(503).json({
       ok: false,
