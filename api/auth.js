@@ -28,16 +28,16 @@ module.exports = async function handler(req, res) {
       if (!firstName?.trim() || !lastName?.trim() || !validPin(pin)) {
         return jsonError(res, 400, "Enter the owner's name and the PIN chosen by the owner (4–12 digits)");
       }
-      const count = await sql\`SELECT count(*)::int AS total FROM employees\`;
+      const count = await sql`SELECT count(*)::int AS total FROM employees`;
       if (count[0].total !== 0) return jsonError(res, 409, "Owner setup is already closed");
       const pinHash = await hashPin(pin), fingerprint = pinFingerprint(pin);
       const result = await sql.transaction([
-        sql\`INSERT INTO employees
+        sql`INSERT INTO employees
           (first_name, last_name, role, is_owner, pin_hash, pin_fingerprint, active, permissions)
-          VALUES (\${firstName.trim()}, \${lastName.trim()}, 'admin', true, \${pinHash}, \${fingerprint}, true, '{"*":true}'::jsonb)
-          RETURNING id, first_name, last_name, role, is_owner\`,
-        sql\`INSERT INTO audit_events (actor_name_snapshot, action, entity_type, details)
-          VALUES (\${firstName.trim() + " " + lastName.trim()}, 'OWNER_BOOTSTRAPPED', 'employee', '{"source":"first-run setup"}'::jsonb)\`
+          VALUES (${firstName.trim()}, ${lastName.trim()}, 'admin', true, ${pinHash}, ${fingerprint}, true, '{"*":true}'::jsonb)
+          RETURNING id, first_name, last_name, role, is_owner`,
+        sql`INSERT INTO audit_events (actor_name_snapshot, action, entity_type, details)
+          VALUES (${firstName.trim() + " " + lastName.trim()}, 'OWNER_BOOTSTRAPPED', 'employee', '{"source":"first-run setup"}'::jsonb)`
       ]);
       const owner = result[0][0];
       const token = await createSession(sql, owner.id);
@@ -50,15 +50,15 @@ module.exports = async function handler(req, res) {
       if (!validPin(pin)) return jsonError(res, 400, "Enter your staff PIN");
       // Deliberately no attempt rate limiting or automatic lockout, as directed by the owner.
       const fingerprint = pinFingerprint(pin);
-      const rows = await sql\`SELECT id, first_name, last_name, role, is_owner, active, pin_hash
-        FROM employees WHERE pin_fingerprint = \${fingerprint} LIMIT 1\`;
+      const rows = await sql`SELECT id, first_name, last_name, role, is_owner, active, pin_hash
+        FROM employees WHERE pin_fingerprint = ${fingerprint} LIMIT 1`;
       const employee = rows[0];
       if (!employee || !employee.active || !employee.pin_hash || !(await verifyPin(pin, employee.pin_hash))) {
         return jsonError(res, 401, "PIN not recognized");
       }
       const token = await createSession(sql, employee.id);
-      await sql\`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id)
-        VALUES (\${employee.id}, \${employee.first_name + " " + employee.last_name}, 'STAFF_LOGIN', 'employee', \${employee.id})\`;
+      await sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id)
+        VALUES (${employee.id}, ${employee.first_name + " " + employee.last_name}, 'STAFF_LOGIN', 'employee', ${employee.id})`;
       res.setHeader("Set-Cookie", cookieHeader(token, 43200));
       return res.status(200).json({ ok: true, employee: {
         id: employee.id, firstName: employee.first_name, lastName: employee.last_name,
@@ -68,8 +68,8 @@ module.exports = async function handler(req, res) {
 
     if (action === "logout" && req.method === "POST") {
       const token = readCookie(req, SESSION_COOKIE);
-      if (token) await sql\`UPDATE auth_sessions SET revoked_at = now()
-        WHERE token_hash = \${tokenHash(token)} AND revoked_at IS NULL\`;
+      if (token) await sql`UPDATE auth_sessions SET revoked_at = now()
+        WHERE token_hash = ${tokenHash(token)} AND revoked_at IS NULL`;
       res.setHeader("Set-Cookie", cookieHeader("", 0));
       return res.status(200).json({ ok: true });
     }
