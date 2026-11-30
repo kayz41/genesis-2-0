@@ -92,3 +92,12 @@ Open **[Reception POS](./pos.html)** for the companion front-desk workflow desig
 - Cashier Out with cashier-session and whole-day summary layouts
 
 This is a clickable front-end design prototype only. Its demo PINs and browser-held records are not secure, durable, or suitable for real operations. The reception POS and management dashboard are not yet connected to a shared database. The next phase is to finish reviewing and approving the screens, then design the secure backend and connect both interfaces.
+
+
+## Phase 3 — server-side authentication foundation
+
+The Phase 2 branch now includes a server-side staff authentication API and an owner-only employee/PIN administration API. PINs are owner-selected, salted and hashed on the server; PIN values are not exposed by employee-list responses. The owner can create staff accounts, assign/reset/revoke staff PINs, update roles and permissions, and reset the owner's own PIN. Login-attempt rate limiting and automatic lockout are intentionally not implemented, per the owner's explicit decision.
+
+See [Phase 3 authentication backend](./docs/PHASE3_AUTH_BACKEND.md) for the Preview-only environment requirements and migration procedure.
+
+**Important:** the Reception POS screen is not yet connected to these APIs. The authentication schema migration is committed but unapplied. The current browser demo remains unsuitable for real staff credentials or live transactions. No Production database or deployment has been changed.
