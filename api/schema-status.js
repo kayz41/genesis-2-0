@@ -11,6 +11,7 @@ const REQUIRED_TABLES = [
   "order_items",
   "payments",
   "audit_events",
+  "auth_sessions",
 ];
 
 export default async function handler(req, res) {
