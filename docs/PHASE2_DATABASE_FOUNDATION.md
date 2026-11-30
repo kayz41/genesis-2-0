@@ -75,3 +75,12 @@ The schema draft was updated to match verified current Reception POS behaviour:
 2. Verify table/index/constraint creation using read-only catalog queries.
 3. Implement and test server-side employee/service endpoints before adding browser calls.
 4. Only then wire Back Office panels to those endpoints. Do not change order settlement, receipts, reports, or Production during this step.
+
+
+## Status superseded by Phase 3 — 2026-11-30
+
+The earlier "no API routes or dependency manifest" and authentication recommendations above describe the state before Phase 3 and are no longer current. The repository now contains a minimal Node serverless API, uses the existing `@neondatabase/serverless` dependency, and has the owner-controlled authentication implementation documented in `PHASE3_AUTH_BACKEND.md`.
+
+The previous recommendation for login rate limiting and automatic lockout is explicitly overridden by the owner's decision: do not implement login-attempt rate limiting or automatic lockout. Do not add it in later phases unless the owner changes this requirement.
+
+The authentication migration remains unapplied. Preview database isolation and the Preview-only environment secrets must be confirmed before applying it. The Production database and deployment remain untouched. The POS browser UI is still a demo and has not yet been connected to the new API.
