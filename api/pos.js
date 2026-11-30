@@ -1,0 +1,254 @@
+const crypto = require("node:crypto");
+const {
+  getSql, requirePermission, jsonError
+} = require("./_lib/security");
+
+const PAYMENT_METHODS = ["Cash", "MTN Mobile Money", "Airtel Money", "Card", "Cheque", "Gift Card"];
+const money = (n) => Number.isSafeInteger(n) && n >= 0;
+const actorName = (e) => [e.first_name, e.last_name].filter(Boolean).join(" ");
+
+async function audit(sql, actor, action, entityType, entityId, details = {}) {
+  await sql`INSERT INTO audit_events
+    (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
+    VALUES (${actor.id}, ${actorName(actor)}, ${action}, ${entityType}, ${entityId || null}, ${JSON.stringify(details)}::jsonb)`;
+}
+async function gate(req, res, sql, area) {
+  const result = await requirePermission(req, sql, area);
+  if (!result.employee) { jsonError(res, 401, "Sign-in required"); return null; }
+  if (!result.allowed) { jsonError(res, 403, "You do not have access to this area"); return null; }
+  return result.employee;
+}
+
+module.exports = async function handler(req, res) {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  if (!["GET", "POST"].includes(req.method)) {
+    res.setHeader("Allow", "GET, POST");
+    return jsonError(res, 405, "Method not allowed");
+  }
+  try {
+    const sql = getSql();
+    if (req.method === "GET") {
+      const action = String(req.query?.action || "bootstrap");
+      const area = action === "reports" ? "reports" : action === "audit" ? "audit" :
+        action === "services" ? "services" : action === "stylists" ? "stylists" : "orders";
+      const actor = await gate(req, res, sql, area);
+      if (!actor) return;
+      if (action === "bootstrap" || action === "services") {
+        const [services, stylists, settings, session] = await Promise.all([
+          sql`SELECT s.id, s.name, s.price_ugx, s.prompt_for_price, s.prompt_for_quantity,
+              s.category_id, c.name AS category_name
+            FROM services s LEFT JOIN service_categories c ON c.id = s.category_id
+            WHERE s.active = true ORDER BY c.sort_order, c.name, s.name`,
+          sql`SELECT id, display_name FROM stylists WHERE active = true ORDER BY display_name`,
+          sql`SELECT salon_name, address, city, region, phone_number FROM salon_settings WHERE singleton = true LIMIT 1`,
+          sql`SELECT id, employee_id, employee_name_snapshot, started_at
+            FROM cashier_sessions WHERE status = 'open' LIMIT 1`
+        ]);
+        return res.status(200).json({ ok: true, services, stylists, settings: settings[0] || null,
+          cashierSession: session[0] || null });
+      }
+      if (action === "orders") {
+        const limit = Math.min(200, Math.max(1, Number(req.query?.limit) || 50));
+        const rows = await sql`SELECT o.id, o.order_number, o.ticket_number, o.status, o.total_ugx,
+            o.amount_paid_ugx, o.balance_ugx, o.occurred_at, o.cashier_name_snapshot,
+            COALESCE(json_agg(json_build_object('id', i.id, 'service', i.service_name_snapshot,
+              'quantity', i.quantity, 'lineTotal', i.line_total_ugx, 'stylist', i.stylist_name_snapshot))
+              FILTER (WHERE i.id IS NOT NULL), '[]'::json) AS items
+          FROM orders o LEFT JOIN order_items i ON i.order_id = o.id
+          GROUP BY o.id ORDER BY o.occurred_at DESC LIMIT ${limit}`;
+        return res.status(200).json({ ok: true, orders: rows });
+      }
+      if (action === "reports") {
+        const rows = await sql`SELECT
+            count(*) FILTER (WHERE status <> 'void')::int AS order_count,
+            COALESCE(sum(total_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS sales_ugx,
+            COALESCE(sum(amount_paid_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS collected_ugx,
+            COALESCE(sum(balance_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS outstanding_ugx
+          FROM orders WHERE occurred_at >= date_trunc('day', now())`;
+        const methods = await sql`SELECT method, COALESCE(sum(amount_ugx),0)::bigint AS amount_ugx
+          FROM payments WHERE created_at >= date_trunc('day', now()) GROUP BY method ORDER BY method`;
+        return res.status(200).json({ ok: true, today: rows[0], paymentMethods: methods });
+      }
+      if (action === "audit") {
+        const rows = await sql`SELECT id, actor_name_snapshot, action, entity_type, entity_id, details, created_at
+          FROM audit_events ORDER BY created_at DESC LIMIT 200`;
+        return res.status(200).json({ ok: true, events: rows });
+      }
+      return jsonError(res, 400, "Unsupported read action");
+    }
+
+    const body = req.body || {};
+    const action = body.action;
+    const area = action === "manage-service" ? "services" :
+      action === "manage-stylist" ? "stylists" :
+      action === "update-settings" ? "settings" :
+      action === "void-order" ? "void" : "orders";
+    const actor = await gate(req, res, sql, area);
+    if (!actor) return;
+
+    if (action === "open-cashier") {
+      const rows = await sql`INSERT INTO cashier_sessions (employee_id, employee_name_snapshot)
+        VALUES (${actor.id}, ${actorName(actor)}) RETURNING id, employee_id, employee_name_snapshot, started_at`;
+      await audit(sql, actor, "CASHIER_SESSION_OPENED", "cashier_session", rows[0].id);
+      return res.status(201).json({ ok: true, session: rows[0] });
+    }
+    if (action === "close-cashier") {
+      const rows = await sql`UPDATE cashier_sessions SET status = 'closed', ended_at = now()
+        WHERE status = 'open' RETURNING id, ended_at`;
+      if (!rows.length) return jsonError(res, 409, "There is no open cashier session");
+      await audit(sql, actor, "CASHIER_SESSION_CLOSED", "cashier_session", rows[0].id);
+      return res.status(200).json({ ok: true, session: rows[0] });
+    }
+    if (action === "create-order") {
+      if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 40) {
+        return jsonError(res, 400, "Add between 1 and 40 order items");
+      }
+      const session = await sql`SELECT id FROM cashier_sessions WHERE status = 'open' LIMIT 1`;
+      if (!session.length) return jsonError(res, 409, "Open a cashier session before creating an order");
+      const prepared = [];
+      let subtotal = 0;
+      for (const item of body.items) {
+        if (!item || typeof item.serviceId !== "string" || !Number.isInteger(item.quantity) ||
+            item.quantity < 1 || item.quantity > 100) return jsonError(res, 400, "Invalid order item");
+        const serviceRows = await sql`SELECT s.id, s.name, s.price_ugx, s.prompt_for_price, c.name AS category_name
+          FROM services s LEFT JOIN service_categories c ON c.id = s.category_id
+          WHERE s.id = ${item.serviceId} AND s.active = true LIMIT 1`;
+        const service = serviceRows[0];
+        if (!service) return jsonError(res, 400, "One selected service is unavailable");
+        const price = service.prompt_for_price ? item.unitPrice : Number(service.price_ugx);
+        if (!money(price) || price < 1) return jsonError(res, 400, "Enter a valid service price");
+        let stylist = null;
+        if (item.stylistId) {
+          const stylistRows = await sql`SELECT id, display_name FROM stylists WHERE id = ${item.stylistId} AND active = true LIMIT 1`;
+          stylist = stylistRows[0];
+          if (!stylist) return jsonError(res, 400, "One selected stylist is unavailable");
+        }
+        const lineTotal = price * item.quantity;
+        if (!Number.isSafeInteger(lineTotal) || !Number.isSafeInteger(subtotal + lineTotal)) {
+          return jsonError(res, 400, "Order total is outside the supported range");
+        }
+        subtotal += lineTotal;
+        prepared.push({ service, stylist, price, quantity: item.quantity, lineTotal });
+      }
+      const gratuity = body.gratuity === undefined ? 0 : body.gratuity;
+      if (!money(gratuity) || !Number.isSafeInteger(subtotal + gratuity)) return jsonError(res, 400, "Invalid gratuity");
+      const id = crypto.randomUUID();
+      const ref = "GN-" + Date.now().toString(36).toUpperCase() + "-" + crypto.randomBytes(2).toString("hex").toUpperCase();
+      const queries = [sql`INSERT INTO orders
+        (id, order_number, ticket_number, status, cashier_employee_id, cashier_name_snapshot, cashier_session_id,
+         subtotal_ugx, gratuity_ugx, total_ugx, balance_ugx)
+        VALUES (${id}, ${ref}, ${ref}, 'pending', ${actor.id}, ${actorName(actor)}, ${session[0].id},
+         ${subtotal}, ${gratuity}, ${subtotal + gratuity}, ${subtotal + gratuity})`];
+      for (const item of prepared) queries.push(sql`INSERT INTO order_items
+        (order_id, service_id, service_name_snapshot, category_name_snapshot, unit_price_ugx,
+         quantity, line_total_ugx, stylist_id, stylist_name_snapshot)
+        VALUES (${id}, ${item.service.id}, ${item.service.name}, ${item.service.category_name},
+          ${item.price}, ${item.quantity}, ${item.lineTotal}, ${item.stylist?.id || null},
+          ${item.stylist?.display_name || null})`);
+      queries.push(sql`INSERT INTO audit_events
+        (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
+        VALUES (${actor.id}, ${actorName(actor)}, 'ORDER_CREATED', 'order', ${id},
+          jsonb_build_object('orderNumber', ${ref}, 'totalUgx', ${subtotal + gratuity}))`);
+      await sql.transaction(queries);
+      return res.status(201).json({ ok: true, order: { id, orderNumber: ref, ticketNumber: ref,
+        status: "pending", subtotalUgx: subtotal, gratuityUgx: gratuity,
+        totalUgx: subtotal + gratuity, balanceUgx: subtotal + gratuity } });
+    }
+    if (action === "add-payment") {
+      const { orderId, amount, tendered, method } = body;
+      if (typeof orderId !== "string" || !money(amount) || amount < 1 ||
+          !money(tendered) || tendered < amount || !PAYMENT_METHODS.includes(method)) {
+        return jsonError(res, 400, "Enter a valid payment amount, tender and method");
+      }
+      const orderRows = await sql`SELECT id, status, balance_ugx FROM orders WHERE id = ${orderId} FOR UPDATE`;
+      const order = orderRows[0];
+      if (!order || order.status === "void") return jsonError(res, 404, "Order not found or is void");
+      if (amount > Number(order.balance_ugx)) return jsonError(res, 409, "Payment exceeds the outstanding balance");
+      const change = method === "Cash" ? tendered - amount : 0;
+      const paid = Number(order.balance_ugx) - amount;
+      const nextStatus = paid === 0 ? "settled" : "pending";
+      const paymentId = crypto.randomUUID();
+      const results = await sql.transaction([
+        sql`INSERT INTO payments
+          (id, order_id, amount_ugx, tendered_ugx, change_ugx, method, received_by_employee_id, received_by_name_snapshot)
+          VALUES (${paymentId}, ${orderId}, ${amount}, ${tendered}, ${change}, ${method}, ${actor.id}, ${actorName(actor)})`,
+        sql`UPDATE orders SET amount_paid_ugx = amount_paid_ugx + ${amount},
+          balance_ugx = balance_ugx - ${amount}, change_ugx = change_ugx + ${change},
+          status = CASE WHEN balance_ugx - ${amount} = 0 THEN 'settled' ELSE 'pending' END,
+          payment_summary = ${method}, updated_at = now()
+          WHERE id = ${orderId} AND status <> 'void' AND balance_ugx >= ${amount}
+          RETURNING id, amount_paid_ugx, balance_ugx, change_ugx, status`,
+        sql`INSERT INTO audit_events
+          (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
+          VALUES (${actor.id}, ${actorName(actor)}, 'PAYMENT_RECEIVED', 'order', ${orderId},
+            jsonb_build_object('amountUgx', ${amount}, 'method', ${method}))`
+      ]);
+      if (!results[1].length) return jsonError(res, 409, "Order balance changed; refresh and try again");
+      return res.status(201).json({ ok: true, paymentId, order: results[1][0] });
+    }
+    if (action === "void-order") {
+      const { orderId, reason } = body;
+      if (typeof orderId !== "string" || typeof reason !== "string" || reason.trim().length < 3) {
+        return jsonError(res, 400, "A reason is required to void an order");
+      }
+      const rows = await sql`UPDATE orders SET status = 'void', void_reason = ${reason.trim()},
+        voided_by_name_snapshot = ${actorName(actor)}, voided_at = now(), updated_at = now()
+        WHERE id = ${orderId} AND status <> 'void' RETURNING id`;
+      if (!rows.length) return jsonError(res, 404, "Order not found or already void");
+      await audit(sql, actor, "ORDER_VOIDED", "order", orderId, { reason: reason.trim() });
+      return res.status(200).json({ ok: true });
+    }
+    if (action === "manage-service") {
+      const { id, name, categoryId, price, promptForPrice = false, promptForQuantity = false, active = true } = body;
+      if (typeof name !== "string" || !name.trim() || !money(price) ||
+          typeof promptForPrice !== "boolean" || typeof promptForQuantity !== "boolean" || typeof active !== "boolean" ||
+          (!price && !promptForPrice)) return jsonError(res, 400, "Enter valid service details");
+      const rows = id
+        ? await sql`UPDATE services SET name = ${name.trim()}, category_id = ${categoryId || null},
+            price_ugx = ${price}, prompt_for_price = ${promptForPrice},
+            prompt_for_quantity = ${promptForQuantity}, active = ${active}, updated_at = now()
+            WHERE id = ${id} RETURNING id, name, price_ugx, active`
+        : await sql`INSERT INTO services (name, category_id, price_ugx, prompt_for_price, prompt_for_quantity, active)
+            VALUES (${name.trim()}, ${categoryId || null}, ${price}, ${promptForPrice}, ${promptForQuantity}, ${active})
+            RETURNING id, name, price_ugx, active`;
+      if (!rows.length) return jsonError(res, 404, "Service not found");
+      await audit(sql, actor, id ? "SERVICE_UPDATED" : "SERVICE_CREATED", "service", rows[0].id);
+      return res.status(id ? 200 : 201).json({ ok: true, service: rows[0] });
+    }
+    if (action === "manage-stylist") {
+      const { id, name, active = true } = body;
+      if (typeof name !== "string" || !name.trim() || typeof active !== "boolean") {
+        return jsonError(res, 400, "Enter a stylist name");
+      }
+      const rows = id
+        ? await sql`UPDATE stylists SET display_name = ${name.trim()}, active = ${active}, updated_at = now()
+            WHERE id = ${id} RETURNING id, display_name, active`
+        : await sql`INSERT INTO stylists (display_name, active) VALUES (${name.trim()}, ${active})
+            RETURNING id, display_name, active`;
+      if (!rows.length) return jsonError(res, 404, "Stylist not found");
+      await audit(sql, actor, id ? "STYLIST_UPDATED" : "STYLIST_CREATED", "stylist", rows[0].id);
+      return res.status(id ? 200 : 201).json({ ok: true, stylist: rows[0] });
+    }
+    if (action === "update-settings") {
+      const { salonName, address, city, region, phoneNumber } = body;
+      if (typeof salonName !== "string" || !salonName.trim()) return jsonError(res, 400, "Salon name is required");
+      const rows = await sql`INSERT INTO salon_settings
+        (singleton, salon_name, address, city, region, phone_number, updated_at)
+        VALUES (true, ${salonName.trim()}, ${address || null}, ${city || null}, ${region || null},
+          ${phoneNumber || null}, now())
+        ON CONFLICT (singleton) DO UPDATE SET salon_name = EXCLUDED.salon_name,
+          address = EXCLUDED.address, city = EXCLUDED.city, region = EXCLUDED.region,
+          phone_number = EXCLUDED.phone_number, updated_at = now()
+        RETURNING salon_name, address, city, region, phone_number`;
+      await audit(sql, actor, "SALON_SETTINGS_UPDATED", "salon_settings", "singleton");
+      return res.status(200).json({ ok: true, settings: rows[0] });
+    }
+    return jsonError(res, 400, "Unsupported POS action");
+  } catch (error) {
+    if (error?.code === "23505") return jsonError(res, 409, "That record already exists or a cashier session is already open");
+    console.error("Genesis POS API error:", error?.message || "unknown error");
+    return jsonError(res, 503, "POS service unavailable");
+  }
+};
