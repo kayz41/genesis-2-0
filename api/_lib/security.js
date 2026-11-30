@@ -52,7 +52,7 @@ async function createSession(sql, employeeId) {
 async function requireEmployee(req, sql) {
   const token = readCookie(req, SESSION_COOKIE);
   if (!token) return null;
-  const rows = await sql`SELECT e.id, e.first_name, e.last_name, e.role, e.is_owner, e.active
+  const rows = await sql`SELECT e.id, e.first_name, e.last_name, e.role, e.is_owner, e.active, e.permissions
     FROM auth_sessions s JOIN employees e ON e.id = s.employee_id
     WHERE s.token_hash = ${tokenHash(token)} AND s.revoked_at IS NULL
       AND s.expires_at > now() AND e.active = true LIMIT 1`;
