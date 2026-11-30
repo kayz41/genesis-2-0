@@ -1,5 +1,4 @@
-const { neon } = require("@neondatabase/serverless");
-const { getDatabaseUrl } = require("./_lib/security");
+const { getSql } = require("./_lib/security");
 
 const REQUIRED_TABLES = [
   "employees",
@@ -16,13 +15,15 @@ const REQUIRED_TABLES = [
 ];
 
 module.exports = async function handler(req, res) {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
   if (req.method !== "GET") {
     res.setHeader("Allow", "GET");
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
 
-  const connectionString = getDatabaseUrl();
-  if (!connectionString) {
+  let sql;
+  try { sql = getSql(); } catch {
     return res.status(503).json({
       ok: false,
       database: "not_configured",
@@ -31,7 +32,6 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const sql = neon(connectionString);
     const rows = await sql`
       SELECT table_name
       FROM information_schema.tables
