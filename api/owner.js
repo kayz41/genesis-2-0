@@ -39,6 +39,18 @@ module.exports = async function handler(req, res) {
       return res.status(201).json({ ok: true, employee: result[0][0] });
     }
 
+    if (body.action === "set-owner-pin") {
+      if (!validPin(body.pin)) return jsonError(res, 400, "Enter the new owner PIN selected by the owner (4–12 digits)");
+      const hash = await hashPin(body.pin), fingerprint = pinFingerprint(body.pin);
+      await sql.transaction([
+        sql`UPDATE employees SET pin_hash = ${hash}, pin_fingerprint = ${fingerprint}, updated_at = now()
+          WHERE id = ${actor.id} AND is_owner = true`,
+        sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id)
+          VALUES (${actor.id}, ${actorName}, 'OWNER_PIN_CHANGED', 'employee', ${actor.id})`
+      ]);
+      return res.status(200).json({ ok: true });
+    }
+
     if (body.action === "set-pin" || body.action === "revoke-pin") {
       const { employeeId } = body;
       if (!employeeId || employeeId === actor.id) return jsonError(res, 400, "The owner's own PIN is managed separately");
