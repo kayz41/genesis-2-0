@@ -75,3 +75,17 @@ This is an API foundation, not a finished operational POS release.
 - End-to-end tests against a real isolated Preview database remain required before connecting the UI.
 
 Do not use the current demo login screen for real staff credentials or live salon transactions. The absence of login rate limiting is an explicit owner decision; it leaves PIN guessing less protected, so staff PINs should be chosen carefully and access to the login endpoint should be monitored operationally.
+
+
+## Role-based access policy (2026-11-30 update)
+
+The API now includes `api/access.js`, which returns the authenticated employee's effective access areas without exposing PIN material.
+
+- **Owner:** all operational areas plus exclusive owner-control authority.
+- **Administrator:** full Back Office operational access, reports, cashier/order operations, services, stylists, employee directory, settings, audit and void capabilities.
+- **Cashier:** only explicitly granted areas in the employee's `permissions` JSON object.
+- **Owner-only controls:** creating staff accounts, assigning/resetting/revoking PINs, changing roles, enabling/disabling accounts, and changing permission grants remain owner-only. Administrators may read the staff directory but cannot promote themselves or alter accounts.
+- **Server-side policy helper:** `requirePermission(req, sql, area)` is available for every protected operational API route. A route must call this helper; hiding a screen or button is not authorization.
+- **No login attempt rate limiting or automatic lockout** is implemented, as explicitly directed by the owner.
+
+The current POS HTML remains a demo and is not yet wired to `/api/auth` or `/api/access`. Existing order, payment, cashier-session, service and stylist routes are not yet implemented. Consequently, the new access policy is an API foundation and not proof that every Back Office operation is live or protected end-to-end. Do not use this preview for live salon transactions.
