@@ -17,6 +17,34 @@ module.exports = async function handler(req, res) {
     const sql = getSql();
     const action = req.method === "GET" ? "me" : req.body?.action;
 
+
+    if (action === "request-owner-otp" && req.method === "POST") {
+      const { email } = req.body || {};
+      if (typeof email !== "string" || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254)
+        return jsonError(res, 400, "Enter a valid owner email address");
+      if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL)
+        return jsonError(res, 503, "Owner email delivery is not configured yet");
+      const count = await sql`SELECT count(*)::int AS total FROM employees`;
+      if (count[0].total !== 0) return jsonError(res, 409, "Owner setup is already closed");
+      const code = String(crypto.randomInt(10000000, 99999999));
+      const codeHash = crypto.createHmac("sha256", requiredSecret("GENESIS_OWNER_SETUP_KEY"))
+        .update(email.trim().toLowerCase() + ":" + code).digest("hex");
+      await sql`INSERT INTO owner_setup_challenges (email, code_hash, expires_at)
+        VALUES (${email.trim().toLowerCase()}, ${codeHash}, now() + interval '10 minutes')`;
+      const sent = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + process.env.RESEND_API_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ from: process.env.RESEND_FROM_EMAIL, to: [email.trim()],
+          subject: "Your Project Genesis owner setup code",
+          text: "Your owner setup verification code is " + code + ". It expires in 10 minutes. Ignore this email if you did not request it." })
+      });
+      if (!sent.ok) {
+        console.error("Owner OTP email delivery failed:", sent.status);
+        return jsonError(res, 503, "Email delivery failed. Check the sender domain and provider settings.");
+      }
+      return res.status(200).json({ ok: true, message: "Verification code sent. It expires in 10 minutes." });
+    }
+
     if (action === "bootstrap-owner" && req.method === "POST") {
       const supplied = req.headers["x-genesis-setup-key"];
       const expected = requiredSecret("GENESIS_OWNER_SETUP_KEY");
@@ -24,22 +52,31 @@ module.exports = async function handler(req, res) {
           !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) {
         return jsonError(res, 403, "Owner setup authorization failed");
       }
-      const { firstName, lastName, pin } = req.body || {};
-      if (!firstName?.trim() || !lastName?.trim() || !validPin(pin)) {
+      const { firstName, lastName, pin, email, otp } = req.body || {};
+      if (!firstName?.trim() || !lastName?.trim() || !validPin(pin) || typeof email !== "string" || typeof otp !== "string" || !/^[0-9]{8}$/.test(otp)) {
         return jsonError(res, 400, "Enter the owner's name and the PIN chosen by the owner (4–12 digits)");
       }
       const count = await sql`SELECT count(*)::int AS total FROM employees`;
       if (count[0].total !== 0) return jsonError(res, 409, "Owner setup is already closed");
       const pinHash = await hashPin(pin), fingerprint = pinFingerprint(pin);
+      const otpHash = crypto.createHmac("sha256", requiredSecret("GENESIS_OWNER_SETUP_KEY"))
+        .update(email.trim().toLowerCase() + ":" + otp).digest("hex");
       const result = await sql.transaction([
+        sql`UPDATE owner_setup_challenges SET consumed_at = now()
+          WHERE id = (SELECT id FROM owner_setup_challenges
+            WHERE lower(email) = ${email.trim().toLowerCase()} AND code_hash = ${otpHash}
+              AND consumed_at IS NULL AND expires_at > now()
+            ORDER BY created_at DESC LIMIT 1)
+          RETURNING id`,
         sql`INSERT INTO employees
-          (first_name, last_name, role, is_owner, pin_hash, pin_fingerprint, active, permissions)
-          VALUES (${firstName.trim()}, ${lastName.trim()}, 'admin', true, ${pinHash}, ${fingerprint}, true, '{"*":true}'::jsonb)
-          RETURNING id, first_name, last_name, role, is_owner`,
+          (first_name, last_name, email, role, is_owner, pin_hash, pin_fingerprint, active, permissions)
+          VALUES (${firstName.trim()}, ${lastName.trim()}, ${email.trim().toLowerCase()}, 'admin', true, ${pinHash}, ${fingerprint}, true, '{"*":true}'::jsonb)
+          RETURNING id, first_name, last_name, email, role, is_owner`,
         sql`INSERT INTO audit_events (actor_name_snapshot, action, entity_type, details)
           VALUES (${firstName.trim() + " " + lastName.trim()}, 'OWNER_BOOTSTRAPPED', 'employee', '{"source":"first-run setup"}'::jsonb)`
       ]);
-      const owner = result[0][0];
+      if (!result[0].length) return jsonError(res, 403, "Email code is invalid or expired. Request a new code.");
+      const owner = result[1][0];
       const token = await createSession(sql, owner.id);
       res.setHeader("Set-Cookie", cookieHeader(token, 43200));
       return res.status(201).json({ ok: true, employee: owner });
