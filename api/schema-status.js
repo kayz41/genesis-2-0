@@ -13,6 +13,7 @@ const REQUIRED_TABLES = [
   "payments",
   "audit_events",
   "auth_sessions",
+  "owner_setup_challenges",
 ];
 
 module.exports = async function handler(req, res) {
