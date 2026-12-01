@@ -26,6 +26,11 @@ async function show(id){
  if(area&&!can(area)){alert("Your account does not have access to "+id.toUpperCase()+".");return;}
  try{
   if(["order","recall","settlement","reports","cashout","backoffice"].includes(id))await bootstrap();
+  if(id==="order"){
+   if(S.session&&S.session.employee_id!==S.employee.id)throw Error("Another cashier session is open. Close it before starting a new shift.");
+   if(!S.session)S.session=(await api("/api/pos",{action:"open-cashier"})).session;
+   sessionOpen=true;openedAt=new Date(S.session.started_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});openedDate=new Date(S.session.started_at).toLocaleDateString();
+  }
   if(["recall","settlement","reports","cashout"].includes(id))await ordersLoad();
   view(id);
   if(id==="order"){catalog();renderLines();}
