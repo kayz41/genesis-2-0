@@ -13,7 +13,7 @@ async function api(url,body){
 function text(id,v){if($(id))$(id).textContent=v??"";}
 function can(a){return !!S.access[a]||!!S.employee?.isOwner||S.employee?.role==="admin";}
 function top(){text("topStaff",S.employee?S.employee.firstName+" "+S.employee.lastName+" · "+S.employee.role.toUpperCase():"Not signed in");}
-function legacyOrder(o){return {dbId:o.id,id:o.order_number,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",reference:o.payment_reference||"",lines:(o.items||[]).map(i=>({service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
+function legacyOrder(o){return {dbId:o.id,id:o.order_number,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",reference:o.payment_reference||"",lines:(o.items||[]).map(i=>({itemId:i.id,service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
 async function bootstrap(){const b=await api("/api/pos?action=bootstrap");S.services=b.services||[];S.stylists=b.stylists||[];S.categories=b.categories||[];S.session=b.cashierSession||null;S.settings=b.settings||null;barbers=S.stylists.map(x=>x.display_name);services=S.services.map(x=>({id:x.id,name:x.name,category:x.category_name||"General",price:Number(x.price_ugx)}));}
 async function ordersLoad(){const b=await api("/api/pos?action=orders&limit=200");S.orders=(b.orders||[]).map(legacyOrder);orders=S.orders;}
 function main(){text("menuSessionTitle",S.employee?(S.session?"Cashier session open · ":"Signed in · ")+S.employee.firstName+" "+S.employee.lastName:"No cashier signed in");text("menuSessionDetail",S.session?"Session opened "+new Date(S.session.started_at).toLocaleString():"Sign in to open a cashier session.");text("orderCashier",S.session?"Session open · "+(S.employee?.firstName||""):"No open cashier session");}
@@ -96,6 +96,27 @@ function recall(){
  $("recallRows").querySelectorAll("[data-settle]").forEach(b=>b.onclick=()=>openSettle(b.dataset.settle));
  $("recallRows").querySelectorAll("[data-void-order]").forEach(b=>b.onclick=async()=>{const reason=prompt("Reason for voiding this unpaid order:");if(!reason||reason.trim().length<3)return;try{await api("/api/pos",{action:"void-order",orderId:b.dataset.voidOrder,reason:reason.trim()});await ordersLoad();recall();}catch(e){alert(e.message);}});
  $("recallRows").querySelectorAll("[data-print]").forEach(b=>b.onclick=()=>{const o=S.orders.find(x=>x.dbId===b.dataset.print);if(o){lastOrder=o;$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");}});
+}
+async function splitOrderLive(){
+ const candidates=S.orders.filter(o=>o.status==="PENDING");
+ if(!candidates.length){alert("No pending orders available to split.");return;}
+ const choice=prompt("Enter the order number to split:\\n"+candidates.map(o=>o.id+" — "+cash(o.total)).join("\\n"));
+ if(!choice)return;const order=candidates.find(o=>o.id===choice.trim());if(!order){alert("Order not found.");return;}
+ if(order.lines.length<2){alert("At least two order lines are required to split.");return;}
+ const selection=prompt("Enter line numbers to move, separated by commas. Leave at least one line on the original order.\\n"+order.lines.map((l,i)=>(i+1)+") "+l.qty+" × "+l.service+" — "+cash(l.price*l.qty)).join("\\n"));
+ if(!selection)return;
+ const indexes=selection.split(",").map(x=>Number(x.trim())-1);
+ if(indexes.some(i=>!Number.isInteger(i)||i<0||i>=order.lines.length)||new Set(indexes).size!==indexes.length||indexes.length>=order.lines.length){alert("Select valid, unique line numbers and leave one line behind.");return;}
+ try{const result=await api("/api/pos",{action:"split-order",orderId:order.dbId,itemIds:indexes.map(i=>order.lines[i].itemId)});await ordersLoad();recall();alert("Split saved. New order: "+result.order.order_number);}catch(e){alert(e.message);}
+}
+async function combineOrdersLive(){
+ const candidates=S.orders.filter(o=>o.status==="PENDING");
+ if(candidates.length<2){alert("At least two pending orders are required.");return;}
+ const ids=prompt("Enter at least two order numbers separated by commas:\\n"+candidates.map(o=>o.id+" — "+cash(o.total)).join("\\n"));
+ if(!ids)return;const selected=ids.split(",").map(x=>x.trim()).filter(Boolean);
+ const chosen=selected.map(id=>candidates.find(o=>o.id===id));
+ if(chosen.length<2||chosen.some(o=>!o)||new Set(selected).size!==selected.length){alert("Select at least two different pending orders exactly as shown.");return;}
+ try{const result=await api("/api/pos",{action:"combine-orders",orderIds:chosen.map(o=>o.dbId)});await ordersLoad();recall();alert("Orders combined into "+result.order.order_number);}catch(e){alert(e.message);}
 }
 function openSettle(id){
  S.settlement=S.orders.find(o=>o.dbId===id);if(!S.settlement)return;
@@ -185,7 +206,7 @@ function bind(){
  $("cashOut").onclick=()=>$("confirmModal").classList.add("open");$("cancelClose").onclick=()=>$("confirmModal").classList.remove("open");
  $("confirmClose").onclick=async()=>{try{await api("/api/pos",{action:"close-cashier"});$("confirmModal").classList.remove("open");S.session=null;await logout();}catch(e){alert(e.message);}};
  $("exitToMain").onclick=()=>show("main");$("exitSignOut").onclick=logout;$("adminAllReports").onclick=reports;
- $("addGratuity").onclick=()=>alert("Gratuity adjustment is disabled until its audited server workflow is deployed.");$("mySplitOrder").onclick=()=>alert("Split is disabled until its server-side financial transaction workflow is deployed.");$("myCombineOrders").onclick=()=>alert("Combine is disabled until its server-side financial transaction workflow is deployed.");
+ $("addGratuity").onclick=()=>alert("Gratuity adjustment is disabled until its audited server workflow is deployed.");$("mySplitOrder").onclick=splitOrderLive;$("myCombineOrders").onclick=combineOrdersLive;
  $("balanceSplit").onclick=()=>alert("Use Confirm Payment to record a partial payment. The remaining balance stays on the order.");
  $("modifySettledOrder").onclick=()=>alert("Order editing is disabled until its audited server workflow is deployed.");
  $("settlementReceipt").onclick=()=>{if(S.settlement){lastOrder=S.settlement;$("receiptPrint").innerHTML=buildReceipt(lastOrder,1);$("receiptModal").classList.add("open");}};
