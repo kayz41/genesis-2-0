@@ -110,7 +110,7 @@ module.exports = async function handler(req, res) {
           RETURNING id, first_name, last_name, role, active, is_owner, permissions`,
         sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
           VALUES (${actor.id}, ${actorName}, 'EMPLOYEE_ACCESS_UPDATED', 'employee', ${employeeId},
-            jsonb_build_object('role', ${role ?? null}, 'active', ${active ?? null}))`
+            jsonb_build_object('role', ${role ?? null}::text, 'active', ${active ?? null}::boolean))`
       ]);
       if (!result[0].length) return jsonError(res, 404, "Employee not found");
       if (active === false) {
