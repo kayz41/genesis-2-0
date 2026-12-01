@@ -82,9 +82,9 @@ module.exports = async function handler(req, res) {
       try { proof = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")); } catch {}
       if (!proof || proof.email !== expectedEmail || !Number.isFinite(proof.exp) || proof.exp < Date.now())
         return jsonError(res, 403, "Owner setup verification expired. Request a new email code.");
-      if (!firstName?.trim() || !lastName?.trim() || !validPin(pin) ||
+      if (!firstName?.trim() || !lastName?.trim() || !/^[0-9]{4,32}$/.test(pin) ||
           typeof ownerKey !== "string" || ownerKey.length < 8 || ownerKey.length > 128 || !/\S/.test(ownerKey)) {
-        return jsonError(res, 400, "Enter your name, a 4–12 digit owner PIN, and a private owner key of 8–128 characters");
+        return jsonError(res, 400, "Enter your name, an owner PIN of 4–32 digits, and a private owner key of 8–128 characters");
       }
       const count = await sql`SELECT count(*)::int AS total FROM employees`;
       if (count[0].total !== 0) return jsonError(res, 409, "Owner setup is already closed");
@@ -112,7 +112,7 @@ module.exports = async function handler(req, res) {
 
     if (action === "login" && req.method === "POST") {
       const { pin } = req.body || {};
-      if (!validPin(pin)) return jsonError(res, 400, "Enter your staff PIN");
+      if (typeof pin !== "string" || !/^[0-9]{4,32}$/.test(pin)) return jsonError(res, 400, "Enter your 4–32 digit PIN");
       // Deliberately no attempt rate limiting or automatic lockout, as directed by the owner.
       const fingerprint = pinFingerprint(pin);
       const rows = await sql`SELECT id, first_name, last_name, role, is_owner, active, pin_hash
