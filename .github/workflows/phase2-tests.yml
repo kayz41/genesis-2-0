@@ -15,4 +15,9 @@ jobs:
         with:
           node-version: 22
       - run: npm install --ignore-scripts
+      - run: node --check pos-live.js
+      - run: node --check dashboard-live.js
+      - run: node --check api/pos.js
+      - run: node --check api/auth.js
+      - run: node --check api/owner.js
       - run: npm test
