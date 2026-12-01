@@ -64,15 +64,15 @@ module.exports = async function handler(req, res) {
       }
       if (action === "reports") {
         const rows = await sql`SELECT
-            count(*) FILTER (WHERE status <> 'void')::int AS order_count,
-            COALESCE(sum(total_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS sales_ugx,
-            COALESCE(sum(amount_paid_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS collected_ugx,
-            COALESCE(sum(balance_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS outstanding_ugx
+            count(*) FILTER (WHERE status NOT IN ('void', 'combined'))::int AS order_count,
+            COALESCE(sum(total_ugx) FILTER (WHERE status NOT IN ('void', 'combined')), 0)::bigint AS sales_ugx,
+            COALESCE(sum(amount_paid_ugx) FILTER (WHERE status NOT IN ('void', 'combined')), 0)::bigint AS collected_ugx,
+            COALESCE(sum(balance_ugx) FILTER (WHERE status NOT IN ('void', 'combined')), 0)::bigint AS outstanding_ugx
           FROM orders WHERE occurred_at >= (date_trunc('day', now() AT TIME ZONE 'Africa/Kampala') AT TIME ZONE 'Africa/Kampala')
             AND (${actor.is_owner || actor.role === "admin"} OR cashier_employee_id = ${actor.id})`;
         const methods = await sql`SELECT p.method, COALESCE(sum(p.amount_ugx),0)::bigint AS amount_ugx
           FROM payments p JOIN orders o ON o.id = p.order_id
-          WHERE p.created_at >= date_trunc('day', now()) AND o.status <> 'void'
+          WHERE p.created_at >= date_trunc('day', now()) AND o.status NOT IN ('void', 'combined')
             AND (${actor.is_owner || actor.role === "admin"} OR o.cashier_employee_id = ${actor.id})
           GROUP BY p.method ORDER BY p.method`;
         return res.status(200).json({ ok: true, today: rows[0], paymentMethods: methods });
