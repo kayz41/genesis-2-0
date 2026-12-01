@@ -151,6 +151,12 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 CREATE INDEX IF NOT EXISTS payments_order_created_idx ON payments (order_id, created_at);
 
+CREATE TABLE IF NOT EXISTS system_settings (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton = true),
+  settings jsonb NOT NULL DEFAULT '{"stationName":"Reception","printerMode":"browser","paperWidthMm":80,"receiptCopies":1,"cashEnabled":true,"mtnEnabled":true,"airtelEnabled":true,"cardEnabled":false}'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS audit_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   actor_employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
