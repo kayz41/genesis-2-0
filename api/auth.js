@@ -20,8 +20,10 @@ module.exports = async function handler(req, res) {
 
     if (action === "request-owner-otp" && req.method === "POST") {
       const { email } = req.body || {};
-      if (typeof email !== "string" || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254)
-        return jsonError(res, 400, "Enter a valid owner email address");
+      const expectedEmail = (process.env.GENESIS_OWNER_EMAIL || "").trim().toLowerCase();
+      if (!expectedEmail) return jsonError(res, 503, "First-owner email is not configured");
+      if (typeof email !== "string" || email.trim().toLowerCase() !== expectedEmail)
+        return jsonError(res, 403, "Use the registered first-owner email address");
       if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL)
         return jsonError(res, 503, "Owner email delivery is not configured yet");
       const count = await sql`SELECT count(*)::int AS total FROM employees`;
@@ -46,13 +48,11 @@ module.exports = async function handler(req, res) {
     }
 
     if (action === "bootstrap-owner" && req.method === "POST") {
-      const supplied = req.headers["x-genesis-setup-key"];
-      const expected = requiredSecret("GENESIS_OWNER_SETUP_KEY");
-      if (typeof supplied !== "string" || Buffer.byteLength(supplied) !== Buffer.byteLength(expected) ||
-          !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) {
-        return jsonError(res, 403, "Owner setup authorization failed");
-      }
+      const expectedEmail = (process.env.GENESIS_OWNER_EMAIL || "").trim().toLowerCase();
       const { firstName, lastName, pin, email, otp } = req.body || {};
+      if (!expectedEmail || typeof email !== "string" || email.trim().toLowerCase() !== expectedEmail) {
+        return jsonError(res, 403, "Owner email does not match the registered first-owner address");
+      }
       if (!firstName?.trim() || !lastName?.trim() || !validPin(pin) || typeof email !== "string" || typeof otp !== "string" || !/^[0-9]{8}$/.test(otp)) {
         return jsonError(res, 400, "Enter the owner's name and the PIN chosen by the owner (4–12 digits)");
       }
