@@ -13,7 +13,7 @@ async function api(url,body){
 function text(id,v){if($(id))$(id).textContent=v??"";}
 function can(a){return !!S.access[a]||!!S.employee?.isOwner||S.employee?.role==="admin";}
 function top(){text("topStaff",S.employee?S.employee.firstName+" "+S.employee.lastName+" · "+S.employee.role.toUpperCase():"Not signed in");}
-function legacyOrder(o){return {dbId:o.id,id:o.order_number,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",lines:(o.items||[]).map(i=>({service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
+function legacyOrder(o){return {dbId:o.id,id:o.order_number,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",reference:o.payment_reference||"",lines:(o.items||[]).map(i=>({service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
 async function bootstrap(){const b=await api("/api/pos?action=bootstrap");S.services=b.services||[];S.stylists=b.stylists||[];S.categories=b.categories||[];S.session=b.cashierSession||null;S.settings=b.settings||null;barbers=S.stylists.map(x=>x.display_name);services=S.services.map(x=>({id:x.id,name:x.name,category:x.category_name||"General",price:Number(x.price_ugx)}));}
 async function ordersLoad(){const b=await api("/api/pos?action=orders&limit=200");S.orders=(b.orders||[]).map(legacyOrder);orders=S.orders;}
 function main(){text("menuSessionTitle",S.employee?(S.session?"Cashier session open · ":"Signed in · ")+S.employee.firstName+" "+S.employee.lastName:"No cashier signed in");text("menuSessionDetail",S.session?"Session opened "+new Date(S.session.started_at).toLocaleString():"Sign in to open a cashier session.");text("orderCashier",S.session?"Session open · "+(S.employee?.firstName||""):"No open cashier session");}
@@ -78,7 +78,7 @@ function renderLines(){
 async function saveOrder(){
  if(!S.lines.length){alert("Add at least one service.");return;}
  try{
-  const b=await api("/api/pos",{action:"create-order",items:S.lines.map(l=>({serviceId:l.serviceId,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price}))});
+  const b=await api("/api/pos",{action:"create-order",items:S.lines.map(l=>({serviceId:l.serviceId,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price})),paymentReference:$("paymentRef").value.trim()});
   const o={id:b.order.orderNumber,dbId:b.order.id,time:new Date().toLocaleTimeString(),date:new Date().toLocaleDateString(),cashier:staff,total:b.order.totalUgx,amountPaid:0,balance:b.order.balanceUgx,status:"PENDING",payment:"Unpaid",lines:S.lines.map(l=>({...l}))};
   S.lines=[];lines=[];await ordersLoad();lastOrder=o;$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");renderLines();
  }catch(e){alert(e.message);}
@@ -100,7 +100,7 @@ async function pay(){
  const o=S.settlement;if(!o)return;const tender=Number($("cashTendered").value),method=settlementMethod==="Credit / Debit Card"?"Card":settlementMethod;
  if(!Number.isSafeInteger(tender)||tender<1){alert("Enter a whole-number amount received.");return;}
  const amount=Math.min(tender,o.balance);if(method!=="Cash"&&tender!==amount){alert("For non-cash payments, enter the exact amount being paid.");return;}
- try{await api("/api/pos",{action:"add-payment",orderId:o.dbId,amount,tendered:method==="Cash"?tender:amount,method});await ordersLoad();const next=S.orders.find(x=>x.dbId===o.dbId);S.settlement=null;S.mode=next?.status==="SETTLED"?"paid":"pending";alert(next?.status==="SETTLED"?"Payment completed. Change due: "+cash(Math.max(0,tender-amount)):"Partial payment saved. Remaining balance: "+cash(next?.balance||0));show("recall");}
+ try{await api("/api/pos",{action:"add-payment",orderId:o.dbId,amount,tendered:method==="Cash"?tender:amount,method,reference:$("settleReference")?.value.trim()||""});await ordersLoad();const next=S.orders.find(x=>x.dbId===o.dbId);S.settlement=null;S.mode=next?.status==="SETTLED"?"paid":"pending";alert(next?.status==="SETTLED"?"Payment completed. Change due: "+cash(Math.max(0,tender-amount)):"Partial payment saved. Remaining balance: "+cash(next?.balance||0));show("recall");}
  catch(e){alert(e.message);}
 }
 async function reports(){
