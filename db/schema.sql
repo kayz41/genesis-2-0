@@ -171,6 +171,14 @@ CREATE INDEX IF NOT EXISTS audit_events_created_idx ON audit_events (created_at 
 CREATE INDEX IF NOT EXISTS audit_events_entity_idx ON audit_events (entity_type, entity_id);
 
 -- Server-side sessions store only a one-way hash of the browser token.
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS email text;
+CREATE UNIQUE INDEX IF NOT EXISTS employees_owner_email_idx ON employees (lower(email)) WHERE is_owner = true AND email IS NOT NULL;
+CREATE TABLE IF NOT EXISTS owner_setup_challenges (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(), email text NOT NULL, code_hash text NOT NULL,
+ expires_at timestamptz NOT NULL, consumed_at timestamptz, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS owner_setup_challenges_email_idx ON owner_setup_challenges (lower(email), created_at DESC);
+
 CREATE TABLE IF NOT EXISTS auth_sessions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   token_hash text NOT NULL UNIQUE,
