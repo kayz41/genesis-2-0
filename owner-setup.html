@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Genesis Owner Setup</title><style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#0b0c0f;color:#f4f5f7;font:15px/1.5 system-ui,Arial;display:grid;min-height:100vh;place-items:center;padding:20px}.card{width:min(480px,100%);background:#17191f;border:1px solid #383b44;border-radius:18px;padding:26px}.eyebrow{color:#d9b46b;font-size:11px;letter-spacing:.16em;font-weight:800}h1{font-size:24px;margin:8px 0}p{color:#aeb4bf;font-size:13px}.field{display:grid;gap:6px;margin:14px 0}.field label{font-size:12px;color:#c5cad3}.field input{background:#0f1115;border:1px solid #363a43;border-radius:9px;padding:12px;color:white;font-size:15px}.btn{width:100%;border:0;border-radius:9px;padding:13px;background:#d9b46b;color:#17130c;font-weight:800;cursor:pointer}.error{color:#ef9c9c;min-height:20px;font-size:12px}.small{font-size:11px}</style></head><body><main class="card">
+<div class="eyebrow">PROJECT GENESIS · FIRST RUN</div><h1>Set up the salon owner account</h1>
+<p>This one-time setup creates the first owner login. Choose your own private PIN. It is never displayed back to you or stored in the browser.</p>
+<form id="setup">
+<div class="field"><label>First name</label><input id="first" autocomplete="given-name" required maxlength="80"></div>
+<div class="field"><label>Last name</label><input id="last" autocomplete="family-name" required maxlength="80"></div>
+<div class="field"><label>One-time setup key</label><input id="key" type="password" autocomplete="off" required></div>
+<div class="field"><label>Your private owner PIN (4–12 digits)</label><input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4,12}" maxlength="12" autocomplete="new-password" required></div>
+<div class="field"><label>Confirm owner PIN</label><input id="confirm" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password" required></div>
+<div class="error" id="error"></div><button class="btn" type="submit">CREATE OWNER ACCOUNT</button>
+<p class="small">Only one owner account can be bootstrapped. After setup, staff PINs and role assignments remain owner-controlled.</p>
+</form></main><script>
+document.getElementById("setup").addEventListener("submit",async e=>{
+ e.preventDefault();const error=document.getElementById("error");error.textContent="";
+ const pin=document.getElementById("pin").value,confirm=document.getElementById("confirm").value;
+ if(pin!==confirm){error.textContent="PIN confirmation does not match.";return}
+ if(!/^[0-9]{4,12}$/.test(pin)){error.textContent="PIN must be 4–12 digits.";return}
+ try{
+  const r=await fetch("/api/auth",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","x-genesis-setup-key":document.getElementById("key").value},body:JSON.stringify({action:"bootstrap-owner",firstName:document.getElementById("first").value.trim(),lastName:document.getElementById("last").value.trim(),pin})});
+  const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Owner setup failed.");
+  document.getElementById("pin").value="";document.getElementById("confirm").value="";document.getElementById("key").value="";
+  location.replace("/pos.html");
+ }catch(err){error.textContent=err.message;}
+});
+</script></body></html>
