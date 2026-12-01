@@ -37,7 +37,7 @@ module.exports = async function handler(req, res) {
       const actor = await gate(req, res, sql, area);
       if (!actor) return;
       if (action === "bootstrap" || action === "services") {
-        const [services, stylists, settings, session, categories] = await Promise.all([
+        const [services, stylists, settings, session, categories, systemSettings] = await Promise.all([
           sql`SELECT s.id, s.name, s.price_ugx, s.prompt_for_price, s.prompt_for_quantity,
               s.category_id, c.name AS category_name
             FROM services s LEFT JOIN service_categories c ON c.id = s.category_id
@@ -46,10 +46,11 @@ module.exports = async function handler(req, res) {
           sql`SELECT salon_name, address, city, region, phone_number FROM salon_settings WHERE singleton = true LIMIT 1`,
           sql`SELECT id, employee_id, employee_name_snapshot, started_at
             FROM cashier_sessions WHERE status = 'open' LIMIT 1`,
-          sql`SELECT id, name, sort_order FROM service_categories WHERE active = true ORDER BY sort_order, name`
+          sql`SELECT id, name, sort_order FROM service_categories WHERE active = true ORDER BY sort_order, name`,
+          sql`SELECT settings FROM system_settings WHERE singleton = true LIMIT 1`
         ]);
         return res.status(200).json({ ok: true, services, stylists, settings: settings[0] || null,
-          cashierSession: session[0] || null, categories });
+          cashierSession: session[0] || null, categories, systemSettings: systemSettings[0]?.settings || null });
       }
       if (action === "orders") {
         const limit = Math.min(200, Math.max(1, Number(req.query?.limit) || 50));
@@ -413,6 +414,24 @@ module.exports = async function handler(req, res) {
       if (!rows.length) return jsonError(res, 404, "Stylist not found");
       await audit(sql, actor, id ? "STYLIST_UPDATED" : "STYLIST_CREATED", "stylist", rows[0].id);
       return res.status(id ? 200 : 201).json({ ok: true, stylist: rows[0] });
+    }
+    if (action === "update-system-settings") {
+      const { stationName, printerMode, paperWidthMm, receiptCopies, cashEnabled, mtnEnabled, airtelEnabled, cardEnabled } = body;
+      if (typeof stationName !== "string" || !stationName.trim() || stationName.trim().length > 60 ||
+          printerMode !== "browser" || ![58,80].includes(paperWidthMm) || ![1,2,3].includes(receiptCopies) ||
+          [cashEnabled,mtnEnabled,airtelEnabled,cardEnabled].some(v => typeof v !== "boolean")) {
+        return jsonError(res, 400, "Invalid workstation or receipt settings");
+      }
+      const settings = { stationName: stationName.trim(), printerMode, paperWidthMm, receiptCopies,
+        cashEnabled, mtnEnabled, airtelEnabled, cardEnabled,
+        mobileMoneyStatus: "manual_recording_only" };
+      const rows = await sql`INSERT INTO system_settings (singleton, settings, updated_at)
+        VALUES (true, ${JSON.stringify(settings)}::jsonb, now())
+        ON CONFLICT (singleton) DO UPDATE SET settings = EXCLUDED.settings, updated_at = now()
+        RETURNING settings`;
+      await audit(sql, actor, "SYSTEM_SETTINGS_UPDATED", "system_settings", "singleton",
+        { stationName: settings.stationName, printerMode, paperWidthMm, receiptCopies });
+      return res.status(200).json({ ok: true, settings: rows[0].settings });
     }
     if (action === "update-settings") {
       const { salonName, address, city, region, phoneNumber } = body;
