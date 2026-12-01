@@ -74,7 +74,7 @@ function renderAudit(){
  body.innerHTML=DATA.audit.map(e=>'<tr><td>'+esc(new Date(e.created_at).toLocaleString())+'</td><td>'+esc(e.actor_name_snapshot)+'</td><td>'+esc(e.action)+'</td><td>'+esc(e.entity_type+" "+(e.entity_id||""))+'</td><td>PREVIEW</td></tr>').join("")||'<tr><td colspan="5">No audit events recorded.</td></tr>';
 }
 function hideDemo(){
- $(".demo").forEach(x=>{if(!x.textContent.includes("Important"))x.style.display="none";});
+ $$(".demo").forEach(x=>{if(!x.textContent.includes("Important"))x.style.display="none";});
  const foot=$(".footnote");if(foot)foot.textContent="PROJECT GENESIS · SALON DE STYLES · LIVE PREVIEW DATA";
  const notice=$(".demo");if(notice&&notice.textContent.includes("Important"))notice.innerHTML="<strong>Payment verification</strong> — Cashier-entered payment methods are recorded. MTN and Airtel provider confirmation is not connected yet.";
  const side=$(".sidefoot");if(side)side.innerHTML="<strong>LIVE GENESIS PREVIEW</strong>Authenticated management dashboard · database-backed records";
