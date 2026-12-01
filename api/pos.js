@@ -57,6 +57,7 @@ module.exports = async function handler(req, res) {
               'quantity', i.quantity, 'lineTotal', i.line_total_ugx, 'stylist', i.stylist_name_snapshot))
               FILTER (WHERE i.id IS NOT NULL), '[]'::json) AS items
           FROM orders o LEFT JOIN order_items i ON i.order_id = o.id
+          WHERE (${actor.is_owner || actor.role === "admin"} OR o.cashier_employee_id = ${actor.id})
           GROUP BY o.id ORDER BY o.occurred_at DESC LIMIT ${limit}`;
         return res.status(200).json({ ok: true, orders: rows });
       }
@@ -66,10 +67,12 @@ module.exports = async function handler(req, res) {
             COALESCE(sum(total_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS sales_ugx,
             COALESCE(sum(amount_paid_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS collected_ugx,
             COALESCE(sum(balance_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS outstanding_ugx
-          FROM orders WHERE occurred_at >= date_trunc('day', now())`;
+          FROM orders WHERE occurred_at >= date_trunc('day', now())
+            AND (${actor.is_owner || actor.role === "admin"} OR cashier_employee_id = ${actor.id})`;
         const methods = await sql`SELECT p.method, COALESCE(sum(p.amount_ugx),0)::bigint AS amount_ugx
           FROM payments p JOIN orders o ON o.id = p.order_id
           WHERE p.created_at >= date_trunc('day', now()) AND o.status <> 'void'
+            AND (${actor.is_owner || actor.role === "admin"} OR o.cashier_employee_id = ${actor.id})
           GROUP BY p.method ORDER BY p.method`;
         return res.status(200).json({ ok: true, today: rows[0], paymentMethods: methods });
       }
@@ -91,23 +94,36 @@ module.exports = async function handler(req, res) {
     if (!actor) return;
 
     if (action === "open-cashier") {
-      const rows = await sql`INSERT INTO cashier_sessions (employee_id, employee_name_snapshot)
-        VALUES (${actor.id}, ${actorName(actor)}) RETURNING id, employee_id, employee_name_snapshot, started_at`;
-      await audit(sql, actor, "CASHIER_SESSION_OPENED", "cashier_session", rows[0].id);
-      return res.status(201).json({ ok: true, session: rows[0] });
+      const existing = await sql`SELECT id, employee_id, employee_name_snapshot, started_at
+        FROM cashier_sessions WHERE status = 'open' LIMIT 1`;
+      if (existing.length) return jsonError(res, 409, "A cashier session is already open");
+      const result = await sql.transaction([
+        sql`INSERT INTO cashier_sessions (employee_id, employee_name_snapshot)
+          VALUES (${actor.id}, ${actorName(actor)}) RETURNING id, employee_id, employee_name_snapshot, started_at`,
+        sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type)
+          VALUES (${actor.id}, ${actorName(actor)}, 'CASHIER_SESSION_OPENED', 'cashier_session')`
+      ]);
+      return res.status(201).json({ ok: true, session: result[0][0] });
     }
     if (action === "close-cashier") {
-      const rows = await sql`UPDATE cashier_sessions SET status = 'closed', ended_at = now()
-        WHERE status = 'open' RETURNING id, ended_at`;
-      if (!rows.length) return jsonError(res, 409, "There is no open cashier session");
-      await audit(sql, actor, "CASHIER_SESSION_CLOSED", "cashier_session", rows[0].id);
-      return res.status(200).json({ ok: true, session: rows[0] });
+      const result = await sql.transaction([
+        sql`UPDATE cashier_sessions SET status = 'closed', ended_at = now()
+          WHERE status = 'open' AND (${actor.is_owner || actor.role === "admin"} OR employee_id = ${actor.id})
+          RETURNING id, ended_at`,
+        sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id)
+          SELECT ${actor.id}, ${actorName(actor)}, 'CASHIER_SESSION_CLOSED', 'cashier_session', id
+          FROM cashier_sessions WHERE id = (SELECT id FROM cashier_sessions WHERE status = 'closed'
+            AND ended_at >= now() - interval '2 seconds' ORDER BY ended_at DESC LIMIT 1)`
+      ]);
+      if (!result[0].length) return jsonError(res, 409, "There is no cashier session you are authorized to close");
+      return res.status(200).json({ ok: true, session: result[0][0] });
     }
     if (action === "create-order") {
       if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 40) {
         return jsonError(res, 400, "Add between 1 and 40 order items");
       }
-      const session = await sql`SELECT id FROM cashier_sessions WHERE status = 'open' LIMIT 1`;
+      const session = await sql`SELECT id FROM cashier_sessions
+        WHERE status = 'open' AND employee_id = ${actor.id} LIMIT 1`;
       if (!session.length) return jsonError(res, 409, "Open a cashier session before creating an order");
       const prepared = [];
       let subtotal = 0;
