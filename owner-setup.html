@@ -19,7 +19,7 @@ document.getElementById("setup").addEventListener("submit",async e=>{
  if(pin!==confirm){error.textContent="PIN confirmation does not match.";return}
  if(!/^[0-9]{4,12}$/.test(pin)){error.textContent="PIN must be 4–12 digits.";return}
  try{
-  const r=await fetch("/api/auth",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","x-genesis-setup-key":document.getElementById("key").value},body:JSON.stringify({action:"bootstrap-owner",firstName:document.getElementById("first").value.trim(),lastName:document.getElementById("last").value.trim(),email:document.getElementById("email").value.trim(),otp:document.getElementById("otp").value.trim(),pin})});
+  const r=await fetch("/api/auth",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"bootstrap-owner",firstName:document.getElementById("first").value.trim(),lastName:document.getElementById("last").value.trim(),email:document.getElementById("email").value.trim(),otp:document.getElementById("otp").value.trim(),pin})});
   const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Owner setup failed.");
   document.getElementById("pin").value="";document.getElementById("confirm").value="";
   location.replace("/pos.html");
