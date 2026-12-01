@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS payments (
   method text NOT NULL CHECK (method IN (
     'Cash', 'MTN Mobile Money', 'Airtel Money', 'Card', 'Cheque', 'Gift Card'
   )),
+  reference text,
   received_by_employee_id uuid REFERENCES employees(id) ON DELETE SET NULL,
   received_by_name_snapshot text,
   created_at timestamptz NOT NULL DEFAULT now()
