@@ -48,7 +48,7 @@ module.exports = async function handler(req, res) {
     }
 
     if (body.action === "set-owner-pin") {
-      if (typeof body.pin !== "string" || !/^[0-9]{4,32}$/.test(body.pin)) return jsonError(res, 400, "Enter the new owner PIN selected by the owner (4–32 digits)");
+      if (typeof body.pin !== "string" || !/^[0-9]{1,32}$/.test(body.pin)) return jsonError(res, 400, "Enter the new owner PIN selected by the owner (1–32 digits)");
       const hash = await hashPin(body.pin), fingerprint = pinFingerprint(body.pin);
       await sql.transaction([
         sql`UPDATE employees SET pin_hash = ${hash}, pin_fingerprint = ${fingerprint}, updated_at = now()
