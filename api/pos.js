@@ -67,8 +67,10 @@ module.exports = async function handler(req, res) {
             COALESCE(sum(amount_paid_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS collected_ugx,
             COALESCE(sum(balance_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS outstanding_ugx
           FROM orders WHERE occurred_at >= date_trunc('day', now())`;
-        const methods = await sql`SELECT method, COALESCE(sum(amount_ugx),0)::bigint AS amount_ugx
-          FROM payments WHERE created_at >= date_trunc('day', now()) GROUP BY method ORDER BY method`;
+        const methods = await sql`SELECT p.method, COALESCE(sum(p.amount_ugx),0)::bigint AS amount_ugx
+          FROM payments p JOIN orders o ON o.id = p.order_id
+          WHERE p.created_at >= date_trunc('day', now()) AND o.status <> 'void'
+          GROUP BY p.method ORDER BY p.method`;
         return res.status(200).json({ ok: true, today: rows[0], paymentMethods: methods });
       }
       if (action === "audit") {
@@ -193,11 +195,23 @@ module.exports = async function handler(req, res) {
       if (typeof orderId !== "string" || typeof reason !== "string" || reason.trim().length < 3) {
         return jsonError(res, 400, "A reason is required to void an order");
       }
-      const rows = await sql`UPDATE orders SET status = 'void', void_reason = ${reason.trim()},
-        voided_by_name_snapshot = ${actorName(actor)}, voided_at = now(), updated_at = now()
-        WHERE id = ${orderId} AND status <> 'void' RETURNING id`;
-      if (!rows.length) return jsonError(res, 404, "Order not found or already void");
-      await audit(sql, actor, "ORDER_VOIDED", "order", orderId, { reason: reason.trim() });
+      // Never void a paid order: refunds need their own recorded workflow.
+      // The order update and audit event commit together to preserve the financial trail.
+      const rows = await sql`WITH eligible AS (
+          UPDATE orders SET status = 'void', void_reason = ${reason.trim()},
+            voided_by_name_snapshot = ${actorName(actor)}, voided_at = now(), updated_at = now()
+          WHERE id = ${orderId} AND status <> 'void' AND amount_paid_ugx = 0
+            AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = orders.id)
+          RETURNING id
+        ), logged AS (
+          INSERT INTO audit_events
+            (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
+          SELECT ${actor.id}, ${actorName(actor)}, 'ORDER_VOIDED', 'order', id,
+            jsonb_build_object('reason', ${reason.trim()})
+          FROM eligible RETURNING id
+        )
+        SELECT eligible.id FROM eligible JOIN logged ON logged.id = eligible.id`;
+      if (!rows.length) return jsonError(res, 409, "Order not found, already void, or has payments; a refund workflow is required");
       return res.status(200).json({ ok: true });
     }
     if (action === "manage-service") {
