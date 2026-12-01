@@ -43,7 +43,8 @@ function renderTeam(){
  const groups={};DATA.orders.forEach(o=>o.items.forEach(i=>{const name=i.stylist||"Unassigned";groups[name]??={orders:new Set(),services:0,sales:0};groups[name].orders.add(o.id);groups[name].services+=Number(i.quantity||0);groups[name].sales+=Number(i.lineTotal||0);}));
  const list=Object.entries(groups).map(([name,v])=>({name,orders:v.orders.size,services:v.services,sales:v.sales})).sort((a,b)=>b.sales-a.sales);
  const total=list.reduce((n,x)=>n+x.sales,0);
- const body=$("#team tbody");if(body)body.innerHTML=list.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+x.orders+'</td><td>'+x.services+'</td><td>'+money(x.sales)+'</td><td>'+(total?((x.sales/total)*100).toFixed(1):"0.0")+'%</td></tr>').join("")||'<tr><td colspan="5">No stylist-attributed sales yet.</td></tr>';
+ const body=$("#team tbody");if(body)body.innerHTML=list.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+x.orders+'</td><td>'+x.services+'</td><td>'+money(x.sales)+'</td><td>'+(total?((x.sales/total)*100).toFixed(1):"0.0")+'%</td></tr>').join("")||'<tr><td colspan="5">No stylist-attributed sales yet.</tr>';
+ const overview=$("#overview .barlist");if(overview)overview.innerHTML=list.slice(0,5).map(x=>'<div class="barrow"><span class="name">'+esc(x.name)+'</span><div class="track"><div class="fill" style="width:'+(total?x.sales/total*100:0)+'%"></div></div><b>'+money(x.sales)+'</b></div>').join("")||'<div class="sub">No stylist sales recorded</div>';
 }
 function renderServiceMix(){
  const groups={};DATA.orders.forEach(o=>o.items.forEach(i=>{const name=i.service||"Other";groups[name]=(groups[name]||0)+Number(i.lineTotal||0);}));
@@ -66,6 +67,7 @@ function renderPayments(){
  const names=["Cash","MTN Mobile Money","Airtel Money"],labels=["Cash collected","MTN Mobile Money","Airtel Money"],total=methods.reduce((a,x)=>a+Number(x.amount_ugx||0),0);
  host.innerHTML=names.map((name,i)=>{const n=Number(methods.find(x=>x.method===name)?.amount_ugx||0);return '<div class="card"><div class="kpihead">'+labels[i]+'</div><div class="value">'+money(n)+'</div><div class="sub">'+(total?(n/total*100).toFixed(1):"0.0")+'% of today&#39;s recorded payments</div></div>';}).join("");
  const ring=$("#payments .ring");if(ring){let p=0;const stops=names.map((name,i)=>{const v=Number(methods.find(x=>x.method===name)?.amount_ugx||0),start=p;p+=total?v/total*100:0;return ["var(--gold)","var(--blue)","var(--green)"][i]+" "+start+"% "+p+"%";});ring.style.background="conic-gradient("+stops.join(",")+")";}
+ const bars=$("#overview .barlist");if(bars[1])bars[1].innerHTML=names.map((name,i)=>{const n=Number(methods.find(x=>x.method===name)?.amount_ugx||0);return '<div class="barrow"><span class="name">'+esc(name)+'</span><div class="track"><div class="fill" style="width:'+(total?n/total*100:0)+'%;background:'+["var(--gold)","var(--blue)","var(--green)"][i]+'"></div></div><b>'+money(n)+'</b></div>';}).join("");
 }
 function renderAudit(){
  const body=$("#logs");if(!body)return;
