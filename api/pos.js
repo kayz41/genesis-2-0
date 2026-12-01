@@ -68,7 +68,7 @@ module.exports = async function handler(req, res) {
             COALESCE(sum(total_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS sales_ugx,
             COALESCE(sum(amount_paid_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS collected_ugx,
             COALESCE(sum(balance_ugx) FILTER (WHERE status <> 'void'), 0)::bigint AS outstanding_ugx
-          FROM orders WHERE occurred_at >= date_trunc('day', now())
+          FROM orders WHERE occurred_at >= (date_trunc('day', now() AT TIME ZONE 'Africa/Kampala') AT TIME ZONE 'Africa/Kampala')
             AND (${actor.is_owner || actor.role === "admin"} OR cashier_employee_id = ${actor.id})`;
         const methods = await sql`SELECT p.method, COALESCE(sum(p.amount_ugx),0)::bigint AS amount_ugx
           FROM payments p JOIN orders o ON o.id = p.order_id
