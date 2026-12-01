@@ -24,6 +24,15 @@ function renderRecent(rows){
   return '<tr><td>'+esc(o.id)+'</td><td>'+esc(o.time)+'</td><td>'+esc(item.stylist||"Unassigned")+'</td><td>'+esc(service||"—")+'</td><td>'+esc(o.payment)+'</td><td>'+money(o.amount)+'</td><td><span class="status">'+esc(o.status.toUpperCase())+'</span></td></tr>';
  }).join("")||'<tr><td colspan="7">No orders recorded in this period.</td></tr>';
 }
+function chart(id,values,previous){
+ const svg=document.getElementById(id);if(!svg)return;
+ const W=700,H=220,L=42,R=12,T=12,B=28,max=Math.max(1,...values,...previous)*1.18;
+ const pts=a=>a.map((v,i)=>[L+i*(W-L-R)/(a.length-1),T+(H-T-B)*(1-v/max)]);
+ const p=pts(values),q=pts(previous),path=a=>a.map((v,i)=>(i?"L":"M")+v[0]+","+v[1]).join(" ");
+ let grid="";for(let i=0;i<4;i++){const y=T+i*(H-T-B)/3;grid+='<line x1="'+L+'" y1="'+y+'" x2="'+(W-R)+'" y2="'+y+'" stroke="#2a2d34" stroke-dasharray="3 5"/>';}
+ const labels=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+ svg.innerHTML=grid+'<path d="'+path(q)+'" fill="none" stroke="#738097" stroke-width="2.5" stroke-dasharray="5 5"/><path d="'+path(p)+'" fill="none" stroke="#d9b46b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'+p.map(v=>'<circle cx="'+v[0]+'" cy="'+v[1]+'" r="4" fill="#f0d49b"/>').join("")+labels.map((l,i)=>'<text x="'+p[i][0]+'" y="210" text-anchor="middle" fill="#818896" font-size="11">'+l+'</text>').join("");
+}
 function renderCharts(){
  const values=Array(7).fill(0),labels=[];
  for(let i=6;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);d.setHours(0,0,0,0);labels.push(d.toLocaleDateString("en",{weekday:"short"}));}
@@ -69,6 +78,7 @@ async function start(){
   const title=$(".heading h1");if(title)title.textContent="Good day, "+me.employee.firstName;
   const crumb=$(".crumb");if(crumb)crumb.textContent="Salon de Styles / Management / "+me.employee.role;
   const avatar=$(".avatar");if(avatar)avatar.textContent=(me.employee.firstName[0]||"G").toUpperCase();
+  $(".nav button").forEach(b=>b.addEventListener("click",()=>{$(".nav button").forEach(x=>x.classList.remove("active"));$(".page").forEach(x=>x.classList.remove("active"));b.classList.add("active");$("#"+b.dataset.page)?.classList.add("active");window.scrollTo({top:0,behavior:"smooth"});}));
   hideDemo();renderKPIs($("#range").value);renderRecent(DATA.orders);renderCharts();renderTeam();renderPayments();renderAudit();
   $("#range").onchange=e=>{renderKPIs(e.target.value);renderRecent(DATA.orders);};
   $("#export").onclick=exportLive;
