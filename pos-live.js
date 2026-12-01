@@ -92,8 +92,9 @@ function recall(){
  const q=($("recallSearch").value||"").toLowerCase(),paid=S.mode==="paid";
  const list=S.orders.filter(o=>paid?o.status==="SETTLED":o.status==="PENDING").filter(o=>(o.id+" "+o.cashier+" "+o.payment).toLowerCase().includes(q));
  $("showPendingOrders").classList.toggle("gold",!paid);$("showPaidOrders").classList.toggle("gold",paid);
- $("recallRows").innerHTML=list.map(o=>'<div class="order-row"><div class="order-meta"><b>'+esc(o.id)+'</b><small>'+o.lines.map(l=>esc(l.qty+" × "+l.service+" · "+l.barber)).join("<br>")+'</small><small>'+esc(o.status+" · "+o.payment+" · "+o.cashier+" · "+o.date)+'</small></div><b>'+cash(o.total)+'</b><div class="row order-tools">'+(paid?'<span class="status">PAID</span>':'<button class="btn gold" data-settle="'+esc(o.dbId)+'">SETTLE</button>')+'<button class="btn" data-print="'+esc(o.dbId)+'">PRINT</button></div></div>').join("")||'<div class="empty">No orders found.</div>';
+ $("recallRows").innerHTML=list.map(o=>'<div class="order-row"><div class="order-meta"><b>'+esc(o.id)+'</b><small>'+o.lines.map(l=>esc(l.qty+" × "+l.service+" · "+l.barber)).join("<br>")+'</small><small>'+esc(o.status+" · "+o.payment+" · "+o.cashier+" · "+o.date)+'</small></div><b>'+cash(o.total)+'</b><div class="row order-tools">'+(paid?'<span class="status">PAID</span>':'<button class="btn gold" data-settle="'+esc(o.dbId)+'">SETTLE</button>')+(can("void")&&!paid?'<button class="btn red" data-void-order="'+esc(o.dbId)+'">VOID</button>':'')+'<button class="btn" data-print="'+esc(o.dbId)+'">PRINT</button></div></div>').join("")||'<div class="empty">No orders found.</div>';
  $("recallRows").querySelectorAll("[data-settle]").forEach(b=>b.onclick=()=>openSettle(b.dataset.settle));
+ $("recallRows").querySelectorAll("[data-void-order]").forEach(b=>b.onclick=async()=>{const reason=prompt("Reason for voiding this unpaid order:");if(!reason||reason.trim().length<3)return;try{await api("/api/pos",{action:"void-order",orderId:b.dataset.voidOrder,reason:reason.trim()});await ordersLoad();recall();}catch(e){alert(e.message);}});
  $("recallRows").querySelectorAll("[data-print]").forEach(b=>b.onclick=()=>{const o=S.orders.find(x=>x.dbId===b.dataset.print);if(o){lastOrder=o;$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");}});
 }
 function openSettle(id){
@@ -114,7 +115,7 @@ async function reports(){
  p.textContent=(b.paymentMethods||[]).map(x=>x.method+": "+cash(x.amount_ugx)).join(" · ");
 }
 async function cashout(){
- const mine=S.orders,paid=mine.filter(o=>o.status==="SETTLED"),pending=mine.filter(o=>o.status==="PENDING");
+ const todayKey=new Date().toLocaleDateString();const mine=S.orders.filter(o=>o.date===todayKey),paid=mine.filter(o=>o.status==="SETTLED"),pending=mine.filter(o=>o.status==="PENDING");
  text("outCashier",staff);text("outStarted",S.session?new Date(S.session.started_at).toLocaleString():"—");text("outClosing",new Date().toLocaleString());text("outOrders",mine.length);text("outPaidOrders",paid.length);text("outPendingOrders",pending.length);text("outSales",cash(paid.reduce((n,o)=>n+o.total,0)));
  const b=await api("/api/pos?action=reports"),m=b.paymentMethods||[];
  text("outCash",cash(m.find(x=>x.method==="Cash")?.amount_ugx||0));text("outMtn",cash(m.find(x=>x.method==="MTN Mobile Money")?.amount_ugx||0));text("outAirtel",cash(m.find(x=>x.method==="Airtel Money")?.amount_ugx||0));
@@ -184,11 +185,11 @@ function bind(){
  $("cashOut").onclick=()=>$("confirmModal").classList.add("open");$("cancelClose").onclick=()=>$("confirmModal").classList.remove("open");
  $("confirmClose").onclick=async()=>{try{await api("/api/pos",{action:"close-cashier"});$("confirmModal").classList.remove("open");S.session=null;await logout();}catch(e){alert(e.message);}};
  $("exitToMain").onclick=()=>show("main");$("exitSignOut").onclick=logout;$("adminAllReports").onclick=reports;
- $("addGratuity").onclick=()=>alert("Gratuity adjustment is disabled until its audited server workflow is deployed.");
+ $("addGratuity").onclick=()=>alert("Gratuity adjustment is disabled until its audited server workflow is deployed.");$("mySplitOrder").onclick=()=>alert("Split is disabled until its server-side financial transaction workflow is deployed.");$("myCombineOrders").onclick=()=>alert("Combine is disabled until its server-side financial transaction workflow is deployed.");
  $("balanceSplit").onclick=()=>alert("Use Confirm Payment to record a partial payment. The remaining balance stays on the order.");
  $("modifySettledOrder").onclick=()=>alert("Order editing is disabled until its audited server workflow is deployed.");
  $("settlementReceipt").onclick=()=>{if(S.settlement){lastOrder=S.settlement;$("receiptPrint").innerHTML=buildReceipt(lastOrder,1);$("receiptModal").classList.add("open");}};
- $("printClose").onclick=()=>window.print();
+ $("printClose").onclick=()=>{document.body.classList.add("print-summary");window.onafterprint=()=>document.body.classList.remove("print-summary");window.print();};
  $("addService").onclick=async()=>{const name=$("serviceName").value.trim(),price=Number($("servicePrice").value);if(!name||!Number.isSafeInteger(price)||price<1){alert("Enter a service name and whole-number UGX price.");return;}try{await api("/api/pos",{action:"manage-service",name,categoryId:$("serviceCategory").value||null,price,promptForPrice:false,promptForQuantity:false,active:true});$("serviceName").value="";$("servicePrice").value="";await bootstrap();servicesRender();}catch(e){alert(e.message);}};
  $("addBarber").onclick=async()=>{const name=$("barberName").value.trim();if(!name)return;try{await api("/api/pos",{action:"manage-stylist",name,active:true});$("barberName").value="";await bootstrap();stylistsRender();}catch(e){alert(e.message);}};
  document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>show(b.dataset.view));
