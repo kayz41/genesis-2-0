@@ -1,0 +1,176 @@
+(() => {
+"use strict";
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const cash=n=>"UGX "+Number(n||0).toLocaleString("en-UG");
+const S={employee:null,access:{},services:[],stylists:[],orders:[],lines:[],session:null,settlement:null,mode:"pending"};
+async function api(url,body){
+ const o={credentials:"same-origin",headers:{"Accept":"application/json"}};
+ if(body){o.method="POST";o.headers["Content-Type"]="application/json";o.body=JSON.stringify(body);}
+ const r=await fetch(url,o);let d={};try{d=await r.json()}catch{}
+ if(!r.ok||d.ok===false)throw Error(d.error||("Request failed ("+r.status+")"));return d;
+}
+function text(id,v){if($(id))$(id).textContent=v??"";}
+function can(a){return !!S.access[a]||!!S.employee?.isOwner||S.employee?.role==="admin";}
+function top(){text("topStaff",S.employee?S.employee.firstName+" "+S.employee.lastName+" · "+S.employee.role.toUpperCase():"Not signed in");}
+function legacyOrder(o){return {dbId:o.id,id:o.order_number,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",lines:(o.items||[]).map(i=>({service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
+async function bootstrap(){const b=await api("/api/pos?action=bootstrap");S.services=b.services||[];S.stylists=b.stylists||[];S.session=b.cashierSession||null;S.settings=b.settings||null;barbers=S.stylists.map(x=>x.display_name);services=S.services.map(x=>({id:x.id,name:x.name,category:x.category_name||"General",price:Number(x.price_ugx)}));}
+async function ordersLoad(){const b=await api("/api/pos?action=orders&limit=200");S.orders=(b.orders||[]).map(legacyOrder);orders=S.orders;}
+function main(){text("menuSessionTitle",S.employee?(S.session?"Cashier session open · ":"Signed in · ")+S.employee.firstName+" "+S.employee.lastName:"No cashier signed in");text("menuSessionDetail",S.session?"Session opened "+new Date(S.session.started_at).toLocaleString():"Sign in to open a cashier session.");text("orderCashier",S.session?"Session open · "+(S.employee?.firstName||""):"No open cashier session");}
+function view(id){document.querySelectorAll(".view").forEach(v=>v.classList.toggle("active",v.id===id));}
+async function show(id){
+ if(id==="login"){view("login");return;}
+ if(id==="main"){view("main");main();return;}
+ if(!S.employee){view("login");text("loginError","Sign in first.");return;}
+ const area={order:"orders",recall:"orders",settlement:"orders",reports:"reports",cashout:"cashier",backoffice:"backoffice",exit:"cashier"}[id];
+ if(area&&!can(area)){alert("Your account does not have access to "+id.toUpperCase()+".");return;}
+ try{
+  if(["order","recall","settlement","reports","cashout","backoffice"].includes(id))await bootstrap();
+  if(["recall","settlement","reports","cashout"].includes(id))await ordersLoad();
+  view(id);
+  if(id==="order"){catalog();renderLines();}
+  if(id==="recall")renderRecall();
+  if(id==="reports")await reports();
+  if(id==="cashout")await cashout();
+  if(id==="backoffice")await backoffice();
+ }catch(e){alert(e.message);}
+}
+async function login(){
+ text("loginError","");
+ try{
+  const pin=$("staffPin").value;if(!/^\d{4,12}$/.test(pin))throw Error("Enter your 4–12 digit staff PIN.");
+  const a=await api("/api/auth",{action:"login",pin});S.employee=a.employee;staff=a.employee.firstName+" "+a.employee.lastName;
+  S.access=(await api("/api/access")).permissions||{};
+  if(!can("orders"))throw Error("Your account has no Reception POS access.");
+  await bootstrap();
+  if(S.session&&S.session.employee_id!==S.employee.id&&!can("backoffice")){await api("/api/auth",{action:"logout"});S.employee=null;throw Error("Another cashier session is open. Ask an administrator to close it.");}
+  if(!S.session)S.session=(await api("/api/pos",{action:"open-cashier"})).session;
+  sessionOpen=true;openedAt=new Date(S.session.started_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});openedDate=new Date(S.session.started_at).toLocaleDateString();
+  $("staffPin").value="";top();await ordersLoad();main();await show("main");
+ }catch(e){S.employee=null;staff=null;top();text("loginError",e.message);}
+}
+async function logout(){
+ try{if(S.session)await api("/api/pos",{action:"close-cashier"});await api("/api/auth",{action:"logout"});}
+ catch(e){alert(e.message);return;}
+ S.employee=null;S.access={};S.session=null;S.orders=[];orders=[];sessionOpen=false;staff=null;top();show("login");
+}
+function catalog(){
+ const host=$("addMen")?.parentElement;if(!host)return;
+ host.innerHTML=S.services.length?S.services.map(s=>'<button class="servicebtn" data-service="'+esc(s.id)+'"><b>'+esc(s.name)+'</b><small>'+esc(s.category_name||"General")+'</small><strong>'+cash(s.price_ugx)+'</strong></button>').join(""):'<div class="empty">No active services. Add them in Back Office.</div>';
+ host.querySelectorAll("[data-service]").forEach(b=>b.onclick=()=>addLineLive(b.dataset.service));
+}
+function addLineLive(id){
+ const s=S.services.find(x=>x.id===id);if(!s)return;
+ const p=s.prompt_for_price?Number(prompt("Enter price in UGX for "+s.name,"")):Number(s.price_ugx);
+ if(!Number.isSafeInteger(p)||p<1){alert("Enter a valid whole-number UGX price.");return;}
+ S.lines.push({service:s.name,serviceId:s.id,price:p,qty:1,stylistId:S.stylists[0]?.id||null,barber:S.stylists[0]?.display_name||"Unassigned"});lines=S.lines;renderLines();
+}
+function renderLines(){
+ const body=$("orderLines");if(!body)return;text("lineCount",S.lines.length+" active items");
+ body.innerHTML=S.lines.length?S.lines.map((l,i)=>'<tr><td>'+esc(l.service)+'</td><td><select data-stylist="'+i+'">'+S.stylists.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===l.stylistId?"selected":"")+'>'+esc(s.display_name)+'</option>').join("")+'<option value="" '+(!l.stylistId?"selected":"")+'>Unassigned</option></select></td><td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn" data-down="'+i+'">−</button><input data-qty="'+i+'" type="number" min="1" max="100" value="'+l.qty+'" style="width:55px"><button class="btn" data-up="'+i+'">+</button></div></td><td>'+cash(l.price)+'</td><td>'+cash(l.price*l.qty)+'</td><td><button class="btn red" data-remove="'+i+'">REMOVE</button></td></tr>').join(""):'<tr><td colspan="6" class="empty">No services added yet.</td></tr>';
+ body.querySelectorAll("[data-stylist]").forEach(x=>x.onchange=()=>{const l=S.lines[+x.dataset.stylist];l.stylistId=x.value||null;l.barber=S.stylists.find(s=>s.id===l.stylistId)?.display_name||"Unassigned";});
+ body.querySelectorAll("[data-qty]").forEach(x=>x.onchange=()=>{S.lines[+x.dataset.qty].qty=Math.max(1,Math.min(100,Number(x.value)||1));renderLines();});
+ body.querySelectorAll("[data-up]").forEach(x=>x.onclick=()=>{const l=S.lines[+x.dataset.up];l.qty=Math.min(100,l.qty+1);renderLines();});
+ body.querySelectorAll("[data-down]").forEach(x=>x.onclick=()=>{const l=S.lines[+x.dataset.down];l.qty=Math.max(1,l.qty-1);renderLines();});
+ body.querySelectorAll("[data-remove]").forEach(x=>x.onclick=()=>{S.lines.splice(+x.dataset.remove,1);renderLines();});
+ const total=S.lines.reduce((n,l)=>n+l.price*l.qty,0);text("subtotal",cash(total));text("total",cash(total));lines=S.lines;
+}
+async function saveOrder(){
+ if(!S.lines.length){alert("Add at least one service.");return;}
+ try{
+  const b=await api("/api/pos",{action:"create-order",items:S.lines.map(l=>({serviceId:l.serviceId,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price}))});
+  const o={id:b.order.orderNumber,dbId:b.order.id,time:new Date().toLocaleTimeString(),date:new Date().toLocaleDateString(),cashier:staff,total:b.order.totalUgx,amountPaid:0,balance:b.order.balanceUgx,status:"PENDING",payment:"Unpaid",lines:S.lines.map(l=>({...l}))};
+  S.lines=[];lines=[];await ordersLoad();lastOrder=o;$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");renderLines();
+ }catch(e){alert(e.message);}
+}
+function recall(){
+ const q=($("recallSearch").value||"").toLowerCase(),paid=S.mode==="paid";
+ const list=S.orders.filter(o=>paid?o.status==="SETTLED":o.status==="PENDING").filter(o=>(o.id+" "+o.cashier+" "+o.payment).toLowerCase().includes(q));
+ $("showPendingOrders").classList.toggle("gold",!paid);$("showPaidOrders").classList.toggle("gold",paid);
+ $("recallRows").innerHTML=list.map(o=>'<div class="order-row"><div class="order-meta"><b>'+esc(o.id)+'</b><small>'+o.lines.map(l=>esc(l.qty+" × "+l.service+" · "+l.barber)).join("<br>")+'</small><small>'+esc(o.status+" · "+o.payment+" · "+o.cashier+" · "+o.date)+'</small></div><b>'+cash(o.total)+'</b><div class="row order-tools">'+(paid?'<span class="status">PAID</span>':'<button class="btn gold" data-settle="'+esc(o.dbId)+'">SETTLE</button>')+'<button class="btn" data-print="'+esc(o.dbId)+'">PRINT</button></div></div>').join("")||'<div class="empty">No orders found.</div>';
+ $("recallRows").querySelectorAll("[data-settle]").forEach(b=>b.onclick=()=>openSettle(b.dataset.settle));
+ $("recallRows").querySelectorAll("[data-print]").forEach(b=>b.onclick=()=>{const o=S.orders.find(x=>x.dbId===b.dataset.print);if(o){lastOrder=o;$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");}});
+}
+function openSettle(id){
+ S.settlement=S.orders.find(o=>o.dbId===id);if(!S.settlement)return;
+ const o=S.settlement;text("settleOrderNo",o.id);text("settleTicketNo",o.id);text("settleDue",cash(o.total));text("settlePaid",cash(o.amountPaid));text("settleBalance",cash(o.balance));$("cashTendered").value="";
+ settlementMethod="Cash";document.querySelectorAll("[data-method]").forEach(b=>b.classList.toggle("selected",b.dataset.method==="Cash"));show("settlement");
+}
+async function pay(){
+ const o=S.settlement;if(!o)return;const tender=Number($("cashTendered").value),method=settlementMethod==="Credit / Debit Card"?"Card":settlementMethod;
+ if(!Number.isSafeInteger(tender)||tender<1){alert("Enter a whole-number amount received.");return;}
+ const amount=Math.min(tender,o.balance);if(method!=="Cash"&&tender!==amount){alert("For non-cash payments, enter the exact amount being paid.");return;}
+ try{await api("/api/pos",{action:"add-payment",orderId:o.dbId,amount,tendered:method==="Cash"?tender:amount,method});await ordersLoad();const next=S.orders.find(x=>x.dbId===o.dbId);S.settlement=null;S.mode=next?.status==="SETTLED"?"paid":"pending";alert(next?.status==="SETTLED"?"Payment completed. Change due: "+cash(Math.max(0,tender-amount)):"Partial payment saved. Remaining balance: "+cash(next?.balance||0));show("recall");}
+ catch(e){alert(e.message);}
+}
+async function reports(){
+ const b=await api("/api/pos?action=reports");text("reportSales",cash(b.today?.collected_ugx||0));text("reportOrders",(b.today?.order_count||0)+" orders today");text("reportScope",can("backoffice")?"Administrator · all employees":"Your own sales only");
+ let p=$("reportMethods");if(!p){p=document.createElement("p");p.id="reportMethods";p.className="muted";$("reportSales").parentElement.appendChild(p);}
+ p.textContent=(b.paymentMethods||[]).map(x=>x.method+": "+cash(x.amount_ugx)).join(" · ");
+}
+async function cashout(){
+ const mine=S.orders,paid=mine.filter(o=>o.status==="SETTLED"),pending=mine.filter(o=>o.status==="PENDING");
+ text("outCashier",staff);text("outStarted",S.session?new Date(S.session.started_at).toLocaleString():"—");text("outClosing",new Date().toLocaleString());text("outOrders",mine.length);text("outPaidOrders",paid.length);text("outPendingOrders",pending.length);text("outSales",cash(paid.reduce((n,o)=>n+o.total,0)));
+ const b=await api("/api/pos?action=reports"),m=b.paymentMethods||[];
+ text("outCash",cash(m.find(x=>x.method==="Cash")?.amount_ugx||0));text("outMtn",cash(m.find(x=>x.method==="MTN Mobile Money")?.amount_ugx||0));text("outAirtel",cash(m.find(x=>x.method==="Airtel Money")?.amount_ugx||0));
+ text("dayOrders",mine.length);text("dayPaidOrders",paid.length);text("dayPendingOrders",pending.length);text("daySales",cash(paid.reduce((n,o)=>n+o.total,0)));text("dayGrandTotal",cash(paid.reduce((n,o)=>n+o.total,0)));
+}
+async function backoffice(){
+ await bootstrap();servicesRender();stylistsRender();
+ if(can("employees"))await employeesRender();
+}
+function servicesRender(){
+ const h=$("serviceList");h.innerHTML=S.services.map(s=>'<div class="sumrow"><span>'+esc(s.name)+' · '+esc(s.category_name||"General")+'</span><b>'+cash(s.price_ugx)+'</b><button class="btn" data-service-remove="'+esc(s.id)+'">REMOVE</button></div>').join("")||'<div class="empty">No services configured.</div>';
+ h.querySelectorAll("[data-service-remove]").forEach(b=>b.onclick=async()=>{const s=S.services.find(x=>x.id===b.dataset.serviceRemove);try{await api("/api/pos",{action:"manage-service",id:s.id,name:s.name,categoryId:s.category_id,price:Number(s.price_ugx),promptForPrice:s.prompt_for_price,promptForQuantity:s.prompt_for_quantity,active:false});await bootstrap();servicesRender();}catch(e){alert(e.message);}});
+}
+function stylistsRender(){
+ const h=$("barberList");h.innerHTML=S.stylists.map(s=>'<div class="row" style="justify-content:space-between;border:1px solid var(--line);border-radius:9px;padding:9px 10px"><span>'+esc(s.display_name)+'</span><button class="btn" data-stylist-remove="'+esc(s.id)+'">REMOVE</button></div>').join("")||'<span class="muted">No stylists configured.</span>';
+ h.querySelectorAll("[data-stylist-remove]").forEach(b=>b.onclick=async()=>{const s=S.stylists.find(x=>x.id===b.dataset.stylistRemove);try{await api("/api/pos",{action:"manage-stylist",id:s.id,name:s.display_name,active:false});await bootstrap();stylistsRender();}catch(e){alert(e.message);}});
+}
+async function employeesRender(){
+ let h=$("employeeManagement");if(!h){h=document.createElement("div");h.id="employeeManagement";h.className="card";$("backoffice").appendChild(h);}
+ const b=await api("/api/owner");S.employees=b.employees||[];
+ h.innerHTML='<h2>Staff accounts & access</h2><p class="muted">Admins have Back Office access. Only the owner can create accounts, assign or revoke PINs, and change staff roles. You choose all PINs privately.</p>'+
+ (S.employee.isOwner?'<div class="grid three"><div class="field"><label>First name</label><input id="newStaffFirst"></div><div class="field"><label>Last name</label><input id="newStaffLast"></div><div class="field"><label>Role</label><select id="newStaffRole"><option value="cashier">Cashier</option><option value="admin">Administrator</option></select></div></div><div class="field"><label>PIN chosen by owner (4–12 digits)</label><input id="newStaffPin" type="password" maxlength="12"></div><button class="btn gold" id="createStaff">CREATE STAFF ACCOUNT</button>':'')+
+ '<div id="staffRows" style="margin-top:14px">'+S.employees.map(e=>'<div class="card"><div class="row" style="justify-content:space-between"><b>'+esc(e.first_name+" "+e.last_name)+(e.is_owner?" · OWNER":"")+'</b><span class="status">'+esc(e.role)+' · '+(e.active?"ACTIVE":"INACTIVE")+'</span></div><small class="muted">'+(e.has_pin?"PIN assigned":"No PIN assigned")+'</small>'+
+ (S.employee.isOwner&&!e.is_owner?'<div class="row" style="margin-top:10px"><select data-role="'+esc(e.id)+'"><option value="cashier" '+(e.role==="cashier"?"selected":"")+'>Cashier</option><option value="admin" '+(e.role==="admin"?"selected":"")+'>Administrator</option></select><button class="btn" data-active="'+esc(e.id)+'">'+(e.active?"DEACTIVATE":"ACTIVATE")+'</button><button class="btn" data-pin="'+esc(e.id)+'">ASSIGN / RESET PIN</button><button class="btn red" data-revoke="'+esc(e.id)+'">REVOKE PIN</button></div>':'')+'</div>').join("")+'</div>';
+ $("createStaff")?.addEventListener("click",async()=>{try{await api("/api/owner",{action:"create-employee",firstName:$("newStaffFirst").value.trim(),lastName:$("newStaffLast").value.trim(),role:$("newStaffRole").value,pin:$("newStaffPin").value});await employeesRender();}catch(e){alert(e.message);}});
+ h.querySelectorAll("[data-role]").forEach(x=>x.onchange=async()=>{try{await api("/api/owner",{action:"update-employee",employeeId:x.dataset.role,role:x.value});await employeesRender();}catch(e){alert(e.message);}});
+ h.querySelectorAll("[data-active]").forEach(x=>x.onclick=async()=>{const e=S.employees.find(y=>y.id===x.dataset.active);try{await api("/api/owner",{action:"update-employee",employeeId:e.id,active:!e.active});await employeesRender();}catch(e){alert(e.message);}});
+ h.querySelectorAll("[data-pin]").forEach(x=>x.onclick=async()=>{const pin=prompt("Enter the PIN chosen by the owner (4–12 digits).");if(pin===null)return;try{await api("/api/owner",{action:"set-pin",employeeId:x.dataset.pin,pin});await employeesRender();}catch(e){alert(e.message);}});
+ h.querySelectorAll("[data-revoke]").forEach(x=>x.onclick=async()=>{if(!confirm("Revoke this PIN and all active staff sessions?"))return;try{await api("/api/owner",{action:"revoke-pin",employeeId:x.dataset.revoke});await employeesRender();}catch(e){alert(e.message);}});
+}
+function bind(){
+ $("signIn").onclick=login;$("staffPin").maxLength=12;$("employee")?.closest(".field")?.classList.add("hide");
+ $("staffPin").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.stopImmediatePropagation();login();}},true);
+ $("saveNew").onclick=saveOrder;$("addMen").onclick=()=>{};$("addChild").onclick=()=>{};
+ $("openBackOffice").onclick=()=>show("backoffice");
+ document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>show(b.dataset.goto));
+ $("showPendingOrders").onclick=()=>{S.mode="pending";recall();};$("showPaidOrders").onclick=()=>{S.mode="paid";recall();};$("recallSearch").oninput=recall;
+ $("openRecallFromOrder").onclick=()=>{S.mode="pending";show("recall");};$("settleBack").onclick=()=>show("recall");$("confirmSettlement").onclick=pay;
+ $("cashTendered").oninput=()=>{const o=S.settlement;if(!o)return;const v=Number($("cashTendered").value)||0;text("settlePaid",cash(o.amountPaid+Math.min(v,o.balance)));text("settleBalance",cash(Math.max(0,o.balance-v)));};
+ document.querySelectorAll("[data-method]").forEach(b=>b.onclick=()=>{settlementMethod=b.dataset.method;document.querySelectorAll("[data-method]").forEach(x=>x.classList.toggle("selected",x===b));});
+ document.querySelectorAll("[data-quick-cash]").forEach(b=>b.onclick=()=>{$("cashTendered").value=b.dataset.quickCash;$("cashTendered").dispatchEvent(new Event("input"));});
+ $("clearTender").onclick=()=>{$("cashTendered").value="";$("cashTendered").dispatchEvent(new Event("input"));};
+ $("cancelOrderEntry").onclick=()=>{S.lines=[];lines=[];renderLines();};
+ $("finishReceipt").onclick=()=>{$("receiptModal").classList.remove("open");show("main");};$("closeReceipt").onclick=()=>$("receiptModal").classList.remove("open");
+ $("cashOut").onclick=()=>$("confirmModal").classList.add("open");$("cancelClose").onclick=()=>$("confirmModal").classList.remove("open");
+ $("confirmClose").onclick=async()=>{try{await api("/api/pos",{action:"close-cashier"});$("confirmModal").classList.remove("open");S.session=null;await logout();}catch(e){alert(e.message);}};
+ $("exitToMain").onclick=()=>show("main");$("exitSignOut").onclick=logout;$("adminAllReports").onclick=reports;
+ $("addGratuity").onclick=()=>alert("Gratuity adjustment is disabled until its audited server workflow is deployed.");
+ $("balanceSplit").onclick=()=>alert("Use Confirm Payment to record a partial payment. The remaining balance stays on the order.");
+ $("modifySettledOrder").onclick=()=>alert("Order editing is disabled until its audited server workflow is deployed.");
+ $("settlementReceipt").onclick=()=>{if(S.settlement){lastOrder=S.settlement;$("receiptPrint").innerHTML=buildReceipt(lastOrder,1);$("receiptModal").classList.add("open");}};
+ $("printClose").onclick=()=>window.print();
+ $("addService").onclick=async()=>{const name=$("serviceName").value.trim(),price=Number($("servicePrice").value);if(!name||!Number.isSafeInteger(price)||price<1){alert("Enter a service name and whole-number UGX price.");return;}try{await api("/api/pos",{action:"manage-service",name,categoryId:null,price,promptForPrice:false,promptForQuantity:false,active:true});$("serviceName").value="";$("servicePrice").value="";await bootstrap();servicesRender();}catch(e){alert(e.message);}};
+ $("addBarber").onclick=async()=>{const name=$("barberName").value.trim();if(!name)return;try{await api("/api/pos",{action:"manage-stylist",name,active:true});$("barberName").value="";await bootstrap();stylistsRender();}catch(e){alert(e.message);}};
+ document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>show(b.dataset.view));
+}
+async function start(){
+ bind();top();view("login");
+ try{await api("/api/health");}catch(e){text("loginError","Database unavailable: "+e.message);return;}
+ try{const me=await api("/api/auth");S.employee=me.employee;staff=me.employee.firstName+" "+me.employee.lastName;S.access=(await api("/api/access")).permissions||{};if(!can("orders"))throw Error("Your account has no Reception POS access.");await bootstrap();await ordersLoad();top();await show("main");}catch{}
+}
+window.show=show;window.renderMain=main;window.renderLines=renderLines;window.renderRecall=recall;window.renderReports=reports;window.renderOut=cashout;window.renderBarbers=backoffice;window.openSettlement=openSettle;
+start();
+})();
