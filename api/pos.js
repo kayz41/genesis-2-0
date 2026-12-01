@@ -106,17 +106,18 @@ module.exports = async function handler(req, res) {
       return res.status(201).json({ ok: true, session: result[0][0] });
     }
     if (action === "close-cashier") {
-      const result = await sql.transaction([
-        sql`UPDATE cashier_sessions SET status = 'closed', ended_at = now()
+      const rows = await sql`WITH closed AS (
+          UPDATE cashier_sessions SET status = 'closed', ended_at = now()
           WHERE status = 'open' AND (${actor.is_owner || actor.role === "admin"} OR employee_id = ${actor.id})
-          RETURNING id, ended_at`,
-        sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id)
+          RETURNING id, ended_at
+        ), logged AS (
+          INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id)
           SELECT ${actor.id}, ${actorName(actor)}, 'CASHIER_SESSION_CLOSED', 'cashier_session', id
-          FROM cashier_sessions WHERE id = (SELECT id FROM cashier_sessions WHERE status = 'closed'
-            AND ended_at >= now() - interval '2 seconds' ORDER BY ended_at DESC LIMIT 1)`
-      ]);
-      if (!result[0].length) return jsonError(res, 409, "There is no cashier session you are authorized to close");
-      return res.status(200).json({ ok: true, session: result[0][0] });
+          FROM closed RETURNING entity_id
+        )
+        SELECT closed.id, closed.ended_at FROM closed JOIN logged ON logged.entity_id = closed.id::text`;
+      if (!rows.length) return jsonError(res, 409, "There is no cashier session you are authorized to close");
+      return res.status(200).json({ ok: true, session: rows[0] });
     }
     if (action === "create-order") {
       if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 40) {
