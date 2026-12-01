@@ -91,8 +91,10 @@ module.exports = async function handler(req, res) {
       if (!employeeId || employeeId === actor.id) return jsonError(res, 400, "Owner account cannot be changed from this staff screen");
       if (role !== undefined && !["cashier", "admin"].includes(role)) return jsonError(res, 400, "Invalid role");
       if (active !== undefined && typeof active !== "boolean") return jsonError(res, 400, "Invalid active state");
-      if (permissions !== undefined && (!permissions || typeof permissions !== "object" || Array.isArray(permissions))) {
-        return jsonError(res, 400, "Permissions must be an object");
+      if (permissions !== undefined && (!permissions || typeof permissions !== "object" || Array.isArray(permissions) ||
+          Object.keys(permissions).some(key => !["orders", "cashier", "reports", "void"].includes(key)) ||
+          Object.values(permissions).some(value => typeof value !== "boolean"))) {
+        return jsonError(res, 400, "Permissions must contain only supported boolean staff access flags");
       }
       const target = await sql`SELECT id FROM employees WHERE id = ${employeeId} AND is_owner = false`;
       if (!target.length) return jsonError(res, 404, "Employee not found");
