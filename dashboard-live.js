@@ -63,8 +63,8 @@ function renderSalesObservations(){
 }
 function renderPayments(){
  const methods=DATA.methods||[],host=$("#payments .grid.threecol");if(!host)return;
- const names=["Cash","MTN Mobile Money","Airtel Money"],labels=["Cash collected","MTN Mobile Money","Airtel Money"];
- host.innerHTML=names.map((name,i)=>{const n=Number(methods.find(x=>x.method===name)?.amount_ugx||0);const total=methods.reduce((a,x)=>a+Number(x.amount_ugx||0),0);return '<div class="card"><div class="kpihead">'+labels[i]+'</div><div class="value">'+money(n)+'</div><div class="sub">'+(total?(n/total*100).toFixed(1):"0.0")+'% of today&#39;s recorded payments</div></div>';}).join("");
+ const names=["Cash","MTN Mobile Money","Airtel Money"],labels=["Cash collected","MTN Mobile Money","Airtel Money"],total=methods.reduce((a,x)=>a+Number(x.amount_ugx||0),0);
+ host.innerHTML=names.map((name,i)=>{const n=Number(methods.find(x=>x.method===name)?.amount_ugx||0);return '<div class="card"><div class="kpihead">'+labels[i]+'</div><div class="value">'+money(n)+'</div><div class="sub">'+(total?(n/total*100).toFixed(1):"0.0")+'% of today&#39;s recorded payments</div></div>';}).join("");
  const ring=$("#payments .ring");if(ring){let p=0;const stops=names.map((name,i)=>{const v=Number(methods.find(x=>x.method===name)?.amount_ugx||0),start=p;p+=total?v/total*100:0;return ["var(--gold)","var(--blue)","var(--green)"][i]+" "+start+"% "+p+"%";});ring.style.background="conic-gradient("+stops.join(",")+")";}
 }
 function renderAudit(){
