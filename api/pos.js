@@ -32,6 +32,7 @@ module.exports = async function handler(req, res) {
     if (req.method === "GET") {
       const action = String(req.query?.action || "bootstrap");
       const area = action === "reports" ? "reports" : action === "audit" ? "audit" :
+        action === "cashier-summary" ? "cashier" :
         action === "services" ? "services" : action === "stylists" ? "stylists" : "orders";
       const actor = await gate(req, res, sql, area);
       if (!actor) return;
@@ -53,7 +54,7 @@ module.exports = async function handler(req, res) {
       if (action === "orders") {
         const limit = Math.min(200, Math.max(1, Number(req.query?.limit) || 50));
         const rows = await sql`SELECT o.id, o.order_number, o.ticket_number, o.status, o.total_ugx,
-            o.amount_paid_ugx, o.balance_ugx, o.payment_summary, o.payment_reference, o.occurred_at, o.cashier_name_snapshot,
+            o.amount_paid_ugx, o.balance_ugx, o.payment_summary, o.payment_reference, o.cashier_session_id, o.occurred_at, o.cashier_name_snapshot,
             COALESCE(json_agg(json_build_object('id', i.id, 'service', i.service_name_snapshot,
               'quantity', i.quantity, 'lineTotal', i.line_total_ugx, 'stylist', i.stylist_name_snapshot))
               FILTER (WHERE i.id IS NOT NULL), '[]'::json) AS items
@@ -62,9 +63,43 @@ module.exports = async function handler(req, res) {
           GROUP BY o.id ORDER BY o.occurred_at DESC LIMIT ${limit}`;
         return res.status(200).json({ ok: true, orders: rows });
       }
+      if (action === "cashier-summary") {
+        const sessionId = req.query?.sessionId;
+        if (typeof sessionId !== "string" || !/^[0-9a-f-]{36}$/i.test(sessionId)) {
+          return jsonError(res, 400, "A valid cashier session is required");
+        }
+        const session = await sql`SELECT id, employee_id, employee_name_snapshot, started_at, ended_at, status
+          FROM cashier_sessions WHERE id = ${sessionId}
+            AND (${actor.is_owner || actor.role === "admin"} OR employee_id = ${actor.id}) LIMIT 1`;
+        if (!session.length) return jsonError(res, 404, "Cashier session not found or not accessible");
+        const [sessionTotals, sessionMethods, dayTotals, closedSessions] = await Promise.all([
+          sql`SELECT count(*) FILTER (WHERE status NOT IN ('void','combined'))::int AS order_count,
+              count(*) FILTER (WHERE status = 'settled')::int AS paid_order_count,
+              count(*) FILTER (WHERE status = 'pending')::int AS pending_order_count,
+              COALESCE(sum(total_ugx) FILTER (WHERE status = 'settled'),0)::bigint AS sales_ugx
+            FROM orders WHERE cashier_session_id = ${sessionId}`,
+          sql`SELECT p.method, COALESCE(sum(p.amount_ugx),0)::bigint AS amount_ugx
+            FROM payments p JOIN orders o ON o.id = p.order_id
+            WHERE o.cashier_session_id = ${sessionId} AND o.status NOT IN ('void','combined')
+            GROUP BY p.method ORDER BY p.method`,
+          sql`SELECT count(*) FILTER (WHERE status NOT IN ('void','combined'))::int AS order_count,
+              count(*) FILTER (WHERE status = 'settled')::int AS paid_order_count,
+              count(*) FILTER (WHERE status = 'pending')::int AS pending_order_count,
+              COALESCE(sum(total_ugx) FILTER (WHERE status = 'settled'),0)::bigint AS sales_ugx
+            FROM orders WHERE occurred_at >= (date_trunc('day', now() AT TIME ZONE 'Africa/Kampala') AT TIME ZONE 'Africa/Kampala')
+              AND (${actor.is_owner || actor.role === "admin"} OR cashier_employee_id = ${actor.id})`,
+          sql`SELECT count(*)::int AS count FROM cashier_sessions
+            WHERE status = 'closed' AND ended_at >= (date_trunc('day', now() AT TIME ZONE 'Africa/Kampala') AT TIME ZONE 'Africa/Kampala')
+              AND (${actor.is_owner || actor.role === "admin"} OR employee_id = ${actor.id})`
+        ]);
+        return res.status(200).json({ ok: true, session: session[0], totals: sessionTotals[0],
+          paymentMethods: sessionMethods, businessDay: dayTotals[0], closedSessions: closedSessions[0].count });
+      }
       if (action === "reports") {
         const rows = await sql`SELECT
             count(*) FILTER (WHERE status NOT IN ('void', 'combined'))::int AS order_count,
+            count(*) FILTER (WHERE status = 'settled')::int AS paid_order_count,
+            count(*) FILTER (WHERE status = 'pending')::int AS pending_order_count,
             COALESCE(sum(total_ugx) FILTER (WHERE status NOT IN ('void', 'combined')), 0)::bigint AS sales_ugx,
             COALESCE(sum(amount_paid_ugx) FILTER (WHERE status NOT IN ('void', 'combined')), 0)::bigint AS collected_ugx,
             COALESCE(sum(balance_ugx) FILTER (WHERE status NOT IN ('void', 'combined')), 0)::bigint AS outstanding_ugx
