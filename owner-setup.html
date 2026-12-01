@@ -6,11 +6,11 @@
 <form id="setup">
 <div class="field"><label>First name</label><input id="first" autocomplete="given-name" required maxlength="80"></div>
 <div class="field"><label>Last name</label><input id="last" autocomplete="family-name" required maxlength="80"></div>
-<div class="field"><label>Owner email address</label><input id="email" type="email" autocomplete="email" required></div><button class="btn" id="sendCode" type="button">SEND EMAIL CODE</button><div class="field"><label>8-digit email code</label><input id="otp" inputmode="numeric" maxlength="8" pattern="[0-9]{8}" required></div><div class="field"><label>One-time setup key (64 characters)</label><input id="key" type="password" autocomplete="off" required></div>
+<div class="field"><label>Owner email address</label><input id="email" type="email" autocomplete="email" value="joelkayima651@gmail.com" readonly required></div><button class="btn" id="sendCode" type="button">SEND EMAIL CODE</button><div class="field"><label>8-digit email code</label><input id="otp" inputmode="numeric" maxlength="8" pattern="[0-9]{8}" required></div>
 <div class="field"><label>Your private owner PIN (4–12 digits)</label><input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4,12}" maxlength="12" autocomplete="new-password" required></div>
 <div class="field"><label>Confirm owner PIN</label><input id="confirm" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password" required></div>
 <div class="error" id="error"></div><button class="btn" type="submit">CREATE OWNER ACCOUNT</button>
-<p class="small">The email code expires in 10 minutes. The setup key is an additional one-time authorization factor. Only one owner account can be bootstrapped. After setup, staff PINs and role assignments remain owner-controlled.</p>
+<p class="small">The email code expires in 10 minutes. A private server-side authorization key protects this process; you do not need to copy or type it. Only one owner account can be bootstrapped. After setup, staff PINs and role assignments remain owner-controlled.</p>
 </form></main><script>
 document.getElementById("sendCode").addEventListener("click",async()=>{const error=document.getElementById("error");error.textContent="";try{const r=await fetch("/api/auth",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"request-owner-otp",email:document.getElementById("email").value.trim()})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Could not send email code.");error.textContent=d.message;}catch(err){error.textContent=err.message;}});
 document.getElementById("setup").addEventListener("submit",async e=>{
@@ -21,7 +21,7 @@ document.getElementById("setup").addEventListener("submit",async e=>{
  try{
   const r=await fetch("/api/auth",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","x-genesis-setup-key":document.getElementById("key").value},body:JSON.stringify({action:"bootstrap-owner",firstName:document.getElementById("first").value.trim(),lastName:document.getElementById("last").value.trim(),email:document.getElementById("email").value.trim(),otp:document.getElementById("otp").value.trim(),pin})});
   const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||"Owner setup failed.");
-  document.getElementById("pin").value="";document.getElementById("confirm").value="";document.getElementById("key").value="";
+  document.getElementById("pin").value="";document.getElementById("confirm").value="";
   location.replace("/pos.html");
  }catch(err){error.textContent=err.message;}
 });
