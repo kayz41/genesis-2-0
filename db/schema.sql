@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS employees (
   role text NOT NULL CHECK (role IN ('cashier', 'admin')),
   is_owner boolean NOT NULL DEFAULT false,
   pin_hash text,
-  pin_fingerprint text UNIQUE,
+  pin_fingerprint text UNIQUE,\n  owner_key_hash text,
   phone text,
   email text,
   active boolean NOT NULL DEFAULT true,
@@ -171,7 +171,7 @@ CREATE INDEX IF NOT EXISTS audit_events_created_idx ON audit_events (created_at 
 CREATE INDEX IF NOT EXISTS audit_events_entity_idx ON audit_events (entity_type, entity_id);
 
 -- Server-side sessions store only a one-way hash of the browser token.
-ALTER TABLE employees ADD COLUMN IF NOT EXISTS email text;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS email text;\nALTER TABLE employees ADD COLUMN IF NOT EXISTS owner_key_hash text;
 CREATE UNIQUE INDEX IF NOT EXISTS employees_owner_email_idx ON employees (lower(email)) WHERE is_owner = true AND email IS NOT NULL;
 CREATE TABLE IF NOT EXISTS owner_setup_challenges (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), email text NOT NULL, code_hash text NOT NULL,
