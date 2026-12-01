@@ -1,0 +1,79 @@
+(() => {
+"use strict";
+const $=s=>document.querySelector(s),$$=s=>Array.from(document.querySelectorAll(s));
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money=n=>"UGX "+Number(n||0).toLocaleString("en-UG");
+let DATA={orders:[],report:null,methods:[],audit:[],employee:null,session:null};
+async function get(url){const r=await fetch(url,{credentials:"same-origin",headers:{Accept:"application/json"}});let d={};try{d=await r.json()}catch{}if(!r.ok||d.ok===false)throw Error(d.error||"Access denied");return d;}
+function mapOrder(o){return {id:o.order_number,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at),cashier:o.cashier_name_snapshot,payment:o.payment_summary||"Unpaid",amount:Number(o.total_ugx),paid:Number(o.amount_paid_ugx),status:o.status,items:o.items||[]};}
+function renderKPIs(range){
+ const now=new Date(),cut=new Date(now);
+ if(range==="today")cut.setHours(0,0,0,0);else if(range==="week")cut.setDate(now.getDate()-6);else cut.setDate(now.getDate()-29);
+ const rows=DATA.orders.filter(o=>o.date>=cut&&o.status!=="void"&&o.status!=="combined");
+ const total=rows.reduce((n,o)=>n+o.amount,0),count=rows.length,avg=count?Math.round(total/count):0;
+ $("#gross").textContent=money(range==="today"&&DATA.report?DATA.report.today.sales_ugx:total);
+ $("#orders").textContent=range==="today"&&DATA.report?DATA.report.today.order_count:count;
+ $("#average").textContent=money(avg);
+ const sessionValue=$(".kpis .card:nth-child(4) .value"),sessionStatus=$(".kpis .card:nth-child(4) .delta");
+ if(sessionValue)sessionValue.textContent=DATA.session?.employee_name_snapshot||"No cashier";
+ if(sessionStatus)sessionStatus.innerHTML=DATA.session?'<span class="status">OPEN · LIVE</span>':'<span class="status void">CLOSED</span>';
+}
+function renderRecent(rows){
+ $("#recent").innerHTML=rows.slice(0,12).map(o=>{
+  const item=o.items[0]||{},service=o.items.map(i=>i.service).join(", ");
+  return '<tr><td>'+esc(o.id)+'</td><td>'+esc(o.time)+'</td><td>'+esc(item.stylist||"Unassigned")+'</td><td>'+esc(service||"—")+'</td><td>'+esc(o.payment)+'</td><td>'+money(o.amount)+'</td><td><span class="status">'+esc(o.status.toUpperCase())+'</span></td></tr>';
+ }).join("")||'<tr><td colspan="7">No orders recorded in this period.</td></tr>';
+}
+function renderCharts(){
+ const values=Array(7).fill(0),labels=[];
+ for(let i=6;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);d.setHours(0,0,0,0);labels.push(d.toLocaleDateString("en",{weekday:"short"}));}
+ DATA.orders.forEach(o=>{const age=Math.floor((new Date().setHours(0,0,0,0)-new Date(o.date).setHours(0,0,0,0))/86400000);if(age>=0&&age<7)values[6-age]+=o.amount;});
+ const prev=Array(7).fill(0);chart("salesChart",values,prev);chart("salesChart2",values,prev);
+}
+function renderTeam(){
+ const groups={};DATA.orders.forEach(o=>o.items.forEach(i=>{const name=i.stylist||"Unassigned";groups[name]??={orders:new Set(),services:0,sales:0};groups[name].orders.add(o.id);groups[name].services+=Number(i.quantity||0);groups[name].sales+=Number(i.lineTotal||0);}));
+ const list=Object.entries(groups).map(([name,v])=>({name,orders:v.orders.size,services:v.services,sales:v.sales})).sort((a,b)=>b.sales-a.sales);
+ const total=list.reduce((n,x)=>n+x.sales,0);
+ const body=$("#team tbody");if(body)body.innerHTML=list.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+x.orders+'</td><td>'+x.services+'</td><td>'+money(x.sales)+'</td><td>'+(total?((x.sales/total)*100).toFixed(1):"0.0")+'%</td></tr>').join("")||'<tr><td colspan="5">No stylist-attributed sales yet.</td></tr>';
+}
+function renderPayments(){
+ const methods=DATA.methods||[],host=$("#payments .grid.threecol");if(!host)return;
+ const names=["Cash","MTN Mobile Money","Airtel Money"],labels=["Cash collected","MTN Mobile Money","Airtel Money"];
+ host.innerHTML=names.map((name,i)=>{const n=Number(methods.find(x=>x.method===name)?.amount_ugx||0);const total=methods.reduce((a,x)=>a+Number(x.amount_ugx||0),0);return '<div class="card"><div class="kpihead">'+labels[i]+'</div><div class="value">'+money(n)+'</div><div class="sub">'+(total?(n/total*100).toFixed(1):"0.0")+'% of today's recorded payments</div></div>';}).join("");
+}
+function renderAudit(){
+ const body=$("#logs");if(!body)return;
+ body.innerHTML=DATA.audit.map(e=>'<tr><td>'+esc(new Date(e.created_at).toLocaleString())+'</td><td>'+esc(e.actor_name_snapshot)+'</td><td>'+esc(e.action)+'</td><td>'+esc(e.entity_type+" "+(e.entity_id||""))+'</td><td>PREVIEW</td></tr>').join("")||'<tr><td colspan="5">No audit events recorded.</td></tr>';
+}
+function hideDemo(){
+ $$(".demo").forEach(x=>x.style.display="none");
+ const foot=$(".footnote");if(foot)foot.textContent="PROJECT GENESIS · SALON DE STYLES · LIVE PREVIEW DATA";
+ const side=$(".sidefoot");if(side)side.innerHTML="<strong>LIVE GENESIS PREVIEW</strong>Authenticated management dashboard · database-backed records";
+ const pill=$(".topright .pill");if(pill)pill.textContent="● LIVE PREVIEW";
+}
+function exportLive(){
+ const rows=DATA.orders.map(o=>[o.id,o.date.toISOString(),o.cashier,o.payment,o.amount,o.paid,o.status].join(","));
+ const csv=["Order ID,Timestamp,Cashier,Payment,Total UGX,Paid UGX,Status",...rows].join("\n");
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="genesis-live-orders.csv";a.click();URL.revokeObjectURL(a.href);
+}
+async function start(){
+ try{
+  const me=await get("/api/auth");
+  const access=await get("/api/access");
+  if(!access.permissions?.reports&&!access.permissions?.backoffice){location.replace("/pos.html");return;}
+  DATA.employee=me.employee;
+  const [report,orders,boot,audit]=await Promise.all([
+   get("/api/pos?action=reports"),get("/api/pos?action=orders&limit=200"),get("/api/pos?action=bootstrap"),access.permissions.audit?get("/api/pos?action=audit"):Promise.resolve({events:[]})
+  ]);
+  DATA.report=report;DATA.orders=(orders.orders||[]).map(mapOrder);DATA.methods=report.paymentMethods||[];DATA.session=boot.cashierSession;DATA.audit=audit.events||[];
+  const title=$(".heading h1");if(title)title.textContent="Good day, "+me.employee.firstName;
+  const crumb=$(".crumb");if(crumb)crumb.textContent="Salon de Styles / Management / "+me.employee.role;
+  const avatar=$(".avatar");if(avatar)avatar.textContent=(me.employee.firstName[0]||"G").toUpperCase();
+  hideDemo();renderKPIs($("#range").value);renderRecent(DATA.orders);renderCharts();renderTeam();renderPayments();renderAudit();
+  $("#range").onchange=e=>{renderKPIs(e.target.value);renderRecent(DATA.orders);};
+  $("#export").onclick=exportLive;
+  $("#search").oninput=e=>{$$("#logs tr").forEach(r=>r.style.display=r.textContent.toLowerCase().includes(e.target.value.toLowerCase())?"":"none");};
+ }catch(e){location.replace("/pos.html");}
+}
+start();
+})();
