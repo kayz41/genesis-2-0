@@ -125,7 +125,7 @@ module.exports = async function handler(req, res) {
     const action = body.action;
     const area = action === "manage-service" || action === "manage-category" ? "services" :
       action === "manage-stylist" ? "stylists" :
-      action === "update-settings" ? "settings" :
+      action === "update-settings" || action === "update-system-settings" ? "settings" :
       action === "void-order" ? "void" : "orders";
     const actor = await gate(req, res, sql, area);
     if (!actor) return;
