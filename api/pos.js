@@ -180,6 +180,101 @@ module.exports = async function handler(req, res) {
         status: "pending", subtotalUgx: subtotal, gratuityUgx: gratuity,
         totalUgx: subtotal + gratuity, balanceUgx: subtotal + gratuity } });
     }
+    if (action === "split-order") {
+      const { orderId, itemIds } = body;
+      if (typeof orderId !== "string" || !Array.isArray(itemIds) || itemIds.length < 1 || itemIds.length > 39 ||
+          itemIds.some(id => typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) ||
+          new Set(itemIds).size !== itemIds.length) return jsonError(res, 400, "Select valid order lines to split");
+      const newId = crypto.randomUUID();
+      const ref = "GN-" + Date.now().toString(36).toUpperCase() + "-" + crypto.randomBytes(2).toString("hex").toUpperCase();
+      const rows = await sql`WITH source AS MATERIALIZED (
+          SELECT * FROM orders WHERE id = ${orderId} AND status = 'pending'
+            AND amount_paid_ugx = 0 AND gratuity_ugx = 0
+            AND (${actor.is_owner || actor.role === "admin"} OR cashier_employee_id = ${actor.id})
+            AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = orders.id)
+          FOR UPDATE
+        ), counts AS (
+          SELECT count(*)::int AS total_count,
+            count(*) FILTER (WHERE id = ANY(${itemIds}::uuid[]))::int AS moved_count,
+            COALESCE(sum(line_total_ugx) FILTER (WHERE id = ANY(${itemIds}::uuid[])), 0)::bigint AS moved_total,
+            COALESCE(sum(line_total_ugx) FILTER (WHERE NOT (id = ANY(${itemIds}::uuid[]))), 0)::bigint AS remaining_total
+          FROM order_items WHERE order_id = ${orderId}
+        ), created AS (
+          INSERT INTO orders (id, order_number, ticket_number, status, cashier_employee_id,
+            cashier_name_snapshot, cashier_session_id, subtotal_ugx, total_ugx, balance_ugx, split_from_order_id)
+          SELECT ${newId}, ${ref}, ${ref}, 'pending', s.cashier_employee_id, s.cashier_name_snapshot,
+            s.cashier_session_id, c.moved_total, c.moved_total, c.moved_total, s.id
+          FROM source s CROSS JOIN counts c
+          WHERE c.moved_count = cardinality(${itemIds}::uuid[]) AND c.moved_count > 0
+            AND c.moved_count < c.total_count
+          RETURNING id, order_number, total_ugx
+        ), moved AS (
+          UPDATE order_items i SET order_id = ${newId}
+          WHERE i.order_id = ${orderId} AND i.id = ANY(${itemIds}::uuid[])
+            AND EXISTS (SELECT 1 FROM created) RETURNING i.id
+        ), original AS (
+          UPDATE orders o SET subtotal_ugx = c.remaining_total, total_ugx = c.remaining_total,
+            balance_ugx = c.remaining_total, updated_at = now()
+          FROM counts c WHERE o.id = ${orderId} AND EXISTS (SELECT 1 FROM created)
+          RETURNING o.id
+        ), logged AS (
+          INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
+          SELECT ${actor.id}, ${actorName(actor)}, 'ORDER_SPLIT', 'order', id,
+            jsonb_build_object('createdOrder', order_number, 'movedItemCount', ${itemIds.length})
+          FROM created RETURNING id
+        )
+        SELECT created.id, created.order_number, created.total_ugx FROM created
+        JOIN original ON true JOIN logged ON true
+        WHERE (SELECT count(*) FROM moved) = ${itemIds.length}`;
+      if (!rows.length) return jsonError(res, 409, "Order cannot be split: it may be paid, changed, or all lines were selected");
+      return res.status(201).json({ ok: true, order: rows[0] });
+    }
+    if (action === "combine-orders") {
+      const { orderIds } = body;
+      if (!Array.isArray(orderIds) || orderIds.length < 2 || orderIds.length > 10 ||
+          orderIds.some(id => typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) ||
+          new Set(orderIds).size !== orderIds.length) return jsonError(res, 400, "Select 2–10 different pending orders");
+      const newId = crypto.randomUUID();
+      const ref = "GN-" + Date.now().toString(36).toUpperCase() + "-" + crypto.randomBytes(2).toString("hex").toUpperCase();
+      const rows = await sql`WITH source AS MATERIALIZED (
+          SELECT * FROM orders WHERE id = ANY(${orderIds}::uuid[]) AND status = 'pending'
+            AND amount_paid_ugx = 0 AND gratuity_ugx = 0
+            AND (${actor.is_owner || actor.role === "admin"} OR cashier_employee_id = ${actor.id})
+            AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = orders.id)
+          FOR UPDATE
+        ), summary AS (
+          SELECT count(*)::int AS order_count, count(DISTINCT cashier_employee_id)::int AS cashier_count,
+            count(DISTINCT cashier_session_id)::int AS session_count,
+            COALESCE(sum(total_ugx),0)::bigint AS total_ugx
+          FROM source
+        ), created AS (
+          INSERT INTO orders (id, order_number, ticket_number, status, cashier_employee_id,
+            cashier_name_snapshot, cashier_session_id, subtotal_ugx, total_ugx, balance_ugx)
+          SELECT ${newId}, ${ref}, ${ref}, 'pending', s.cashier_employee_id, s.cashier_name_snapshot,
+            s.cashier_session_id, x.total_ugx, x.total_ugx, x.total_ugx
+          FROM (SELECT * FROM source ORDER BY occurred_at LIMIT 1) s CROSS JOIN summary x
+          WHERE x.order_count = cardinality(${orderIds}::uuid[]) AND x.cashier_count = 1 AND x.session_count = 1
+          RETURNING id, order_number, total_ugx
+        ), moved AS (
+          UPDATE order_items SET order_id = ${newId}
+          WHERE order_id = ANY(${orderIds}::uuid[]) AND EXISTS (SELECT 1 FROM created)
+          RETURNING id
+        ), originals AS (
+          UPDATE orders SET status = 'combined', combined_into_order_id = ${newId}, updated_at = now()
+          WHERE id = ANY(${orderIds}::uuid[]) AND EXISTS (SELECT 1 FROM created)
+          RETURNING id
+        ), logged AS (
+          INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
+          SELECT ${actor.id}, ${actorName(actor)}, 'ORDERS_COMBINED', 'order', id,
+            jsonb_build_object('sourceOrderIds', ${JSON.stringify(orderIds)}::jsonb)
+          FROM created RETURNING id
+        )
+        SELECT created.id, created.order_number, created.total_ugx FROM created
+        JOIN logged ON true WHERE (SELECT count(*) FROM moved) > 0
+          AND (SELECT count(*) FROM originals) = ${orderIds.length}`;
+      if (!rows.length) return jsonError(res, 409, "Orders cannot be combined: select unpaid orders from the same cashier session");
+      return res.status(201).json({ ok: true, order: rows[0] });
+    }
     if (action === "add-payment") {
       const { orderId, amount, tendered, method } = body;
       const reference = body.reference === undefined ? null : body.reference;
