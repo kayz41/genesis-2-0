@@ -3,7 +3,7 @@
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const cash=n=>"UGX "+Number(n||0).toLocaleString("en-UG");
-const S={employee:null,access:{},services:[],stylists:[],orders:[],lines:[],session:null,settlement:null,mode:"pending"};
+const S={employee:null,access:{},services:[],stylists:[],categories:[],orders:[],lines:[],session:null,settlement:null,mode:"pending"};
 async function api(url,body){
  const o={credentials:"same-origin",headers:{"Accept":"application/json"}};
  if(body){o.method="POST";o.headers["Content-Type"]="application/json";o.body=JSON.stringify(body);}
@@ -14,7 +14,7 @@ function text(id,v){if($(id))$(id).textContent=v??"";}
 function can(a){return !!S.access[a]||!!S.employee?.isOwner||S.employee?.role==="admin";}
 function top(){text("topStaff",S.employee?S.employee.firstName+" "+S.employee.lastName+" · "+S.employee.role.toUpperCase():"Not signed in");}
 function legacyOrder(o){return {dbId:o.id,id:o.order_number,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",lines:(o.items||[]).map(i=>({service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
-async function bootstrap(){const b=await api("/api/pos?action=bootstrap");S.services=b.services||[];S.stylists=b.stylists||[];S.session=b.cashierSession||null;S.settings=b.settings||null;barbers=S.stylists.map(x=>x.display_name);services=S.services.map(x=>({id:x.id,name:x.name,category:x.category_name||"General",price:Number(x.price_ugx)}));}
+async function bootstrap(){const b=await api("/api/pos?action=bootstrap");S.services=b.services||[];S.stylists=b.stylists||[];S.categories=b.categories||[];S.session=b.cashierSession||null;S.settings=b.settings||null;barbers=S.stylists.map(x=>x.display_name);services=S.services.map(x=>({id:x.id,name:x.name,category:x.category_name||"General",price:Number(x.price_ugx)}));}
 async function ordersLoad(){const b=await api("/api/pos?action=orders&limit=200");S.orders=(b.orders||[]).map(legacyOrder);orders=S.orders;}
 function main(){text("menuSessionTitle",S.employee?(S.session?"Cashier session open · ":"Signed in · ")+S.employee.firstName+" "+S.employee.lastName:"No cashier signed in");text("menuSessionDetail",S.session?"Session opened "+new Date(S.session.started_at).toLocaleString():"Sign in to open a cashier session.");text("orderCashier",S.session?"Session open · "+(S.employee?.firstName||""):"No open cashier session");}
 function view(id){document.querySelectorAll(".view").forEach(v=>v.classList.toggle("active",v.id===id));}
@@ -116,8 +116,28 @@ async function cashout(){
  text("dayOrders",mine.length);text("dayPaidOrders",paid.length);text("dayPendingOrders",pending.length);text("daySales",cash(paid.reduce((n,o)=>n+o.total,0)));text("dayGrandTotal",cash(paid.reduce((n,o)=>n+o.total,0)));
 }
 async function backoffice(){
- await bootstrap();servicesRender();stylistsRender();
+ await bootstrap();servicesRender();stylistsRender();categoriesRender();settingsRender();
  if(can("employees"))await employeesRender();
+ if(can("audit"))await auditRender();
+}
+function categoriesRender(){
+ const select=$("serviceCategory");
+ if(select)select.innerHTML='<option value="">General</option>'+S.categories.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join("");
+ let h=$("categoryManagement");if(!h){h=document.createElement("div");h.id="categoryManagement";h.className="card";$("backoffice").appendChild(h);}
+ h.innerHTML='<h2>Service categories</h2><div class="row"><input id="newCategoryName" placeholder="New category name"><button class="btn gold" id="addCategory">ADD CATEGORY</button></div><div style="margin-top:10px">'+S.categories.map(c=>'<div class="sumrow"><span>'+esc(c.name)+'</span><button class="btn" data-category-off="'+esc(c.id)+'">DEACTIVATE</button></div>').join("")+'</div>';
+ $("addCategory").onclick=async()=>{const name=$("newCategoryName").value.trim();if(!name)return;try{await api("/api/pos",{action:"manage-category",name,active:true,sortOrder:S.categories.length});await bootstrap();categoriesRender();}catch(e){alert(e.message);}};
+ h.querySelectorAll("[data-category-off]").forEach(b=>b.onclick=async()=>{const cat=S.categories.find(x=>x.id===b.dataset.categoryOff);try{await api("/api/pos",{action:"manage-category",id:cat.id,name:cat.name,active:false,sortOrder:cat.sort_order});await bootstrap();categoriesRender();}catch(e){alert(e.message);}});
+}
+function settingsRender(){
+ let h=$("settingsManagement");if(!h){h=document.createElement("div");h.id="settingsManagement";h.className="card";$("backoffice").appendChild(h);}
+ const s=S.settings||{};
+ h.innerHTML='<h2>Salon settings</h2><div class="grid two"><div class="field"><label>Salon name</label><input id="setSalonName" value="'+esc(s.salon_name||"Salon de Styles")+'"></div><div class="field"><label>Phone</label><input id="setPhone" value="'+esc(s.phone_number||"")+'"></div><div class="field"><label>Address</label><input id="setAddress" value="'+esc(s.address||"")+'"></div><div class="field"><label>City</label><input id="setCity" value="'+esc(s.city||"")+'"></div><div class="field"><label>Region</label><input id="setRegion" value="'+esc(s.region||"")+'"></div></div><button class="btn gold" id="saveSettings">SAVE SALON SETTINGS</button>';
+ $("saveSettings").onclick=async()=>{try{await api("/api/pos",{action:"update-settings",salonName:$("setSalonName").value.trim(),phoneNumber:$("setPhone").value.trim(),address:$("setAddress").value.trim(),city:$("setCity").value.trim(),region:$("setRegion").value.trim()});await bootstrap();settingsRender();alert("Salon settings saved.");}catch(e){alert(e.message);}};
+}
+async function auditRender(){
+ let h=$("auditManagement");if(!h){h=document.createElement("div");h.id="auditManagement";h.className="card";$("backoffice").appendChild(h);}
+ const b=await api("/api/pos?action=audit");
+ h.innerHTML='<h2>Recent audit activity</h2>'+((b.events||[]).map(e=>'<div class="sumrow" style="padding:8px 0;border-bottom:1px solid var(--line)"><span><b>'+esc(e.action)+'</b><br><small>'+esc(e.actor_name_snapshot+' · '+e.entity_type+' · '+new Date(e.created_at).toLocaleString())+'</small></span><small>'+esc(e.entity_id||"")+'</small></div>').join("")||'<p class="muted">No audit events yet.</p>');
 }
 function servicesRender(){
  const h=$("serviceList");h.innerHTML=S.services.map(s=>'<div class="sumrow"><span>'+esc(s.name)+' · '+esc(s.category_name||"General")+'</span><b>'+cash(s.price_ugx)+'</b><button class="btn" data-service-remove="'+esc(s.id)+'">REMOVE</button></div>').join("")||'<div class="empty">No services configured.</div>';
@@ -162,7 +182,7 @@ function bind(){
  $("modifySettledOrder").onclick=()=>alert("Order editing is disabled until its audited server workflow is deployed.");
  $("settlementReceipt").onclick=()=>{if(S.settlement){lastOrder=S.settlement;$("receiptPrint").innerHTML=buildReceipt(lastOrder,1);$("receiptModal").classList.add("open");}};
  $("printClose").onclick=()=>window.print();
- $("addService").onclick=async()=>{const name=$("serviceName").value.trim(),price=Number($("servicePrice").value);if(!name||!Number.isSafeInteger(price)||price<1){alert("Enter a service name and whole-number UGX price.");return;}try{await api("/api/pos",{action:"manage-service",name,categoryId:null,price,promptForPrice:false,promptForQuantity:false,active:true});$("serviceName").value="";$("servicePrice").value="";await bootstrap();servicesRender();}catch(e){alert(e.message);}};
+ $("addService").onclick=async()=>{const name=$("serviceName").value.trim(),price=Number($("servicePrice").value);if(!name||!Number.isSafeInteger(price)||price<1){alert("Enter a service name and whole-number UGX price.");return;}try{await api("/api/pos",{action:"manage-service",name,categoryId:$("serviceCategory").value||null,price,promptForPrice:false,promptForQuantity:false,active:true});$("serviceName").value="";$("servicePrice").value="";await bootstrap();servicesRender();}catch(e){alert(e.message);}};
  $("addBarber").onclick=async()=>{const name=$("barberName").value.trim();if(!name)return;try{await api("/api/pos",{action:"manage-stylist",name,active:true});$("barberName").value="";await bootstrap();stylistsRender();}catch(e){alert(e.message);}};
  document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>show(b.dataset.view));
 }
