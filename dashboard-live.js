@@ -83,6 +83,7 @@ function exportLive(){
  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="genesis-live-orders.csv";a.click();URL.revokeObjectURL(a.href);
 }
 async function start(){
+ const shell=$(".shell");if(shell)shell.style.visibility="hidden";
  try{
   const me=await get("/api/auth");
   const access=await get("/api/access");
@@ -96,7 +97,7 @@ async function start(){
   const crumb=$(".crumb");if(crumb)crumb.textContent="Salon de Styles / Management / "+me.employee.role;
   const avatar=$(".avatar");if(avatar)avatar.textContent=(me.employee.firstName[0]||"G").toUpperCase();
   $(".nav button").forEach(b=>b.addEventListener("click",()=>{$(".nav button").forEach(x=>x.classList.remove("active"));$(".page").forEach(x=>x.classList.remove("active"));b.classList.add("active");$("#"+b.dataset.page)?.classList.add("active");window.scrollTo({top:0,behavior:"smooth"});}));
-  hideDemo();renderKPIs($("#range").value);renderRecent(DATA.orders);renderCharts();renderTeam();renderServiceMix();renderPayments();renderAudit();renderSalesObservations();
+  hideDemo();renderKPIs($("#range").value);renderRecent(DATA.orders);renderCharts();renderTeam();renderServiceMix();renderPayments();renderAudit();renderSalesObservations();if(shell)shell.style.visibility="visible";
   $("#range").onchange=e=>{renderKPIs(e.target.value);renderRecent(DATA.orders);};
   $("#export").onclick=exportLive;
   $("#search").oninput=e=>{$$("#logs tr").forEach(r=>r.style.display=r.textContent.toLowerCase().includes(e.target.value.toLowerCase())?"":"none");};
