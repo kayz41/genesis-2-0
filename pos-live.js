@@ -43,15 +43,15 @@ async function show(id){
 async function login(){
  text("loginError","");
  try{
-  const pin=$("staffPin")?.value||"";const ownerKey=$("ownerKey")?.value||"";if(!/^\d{4,12}$/.test(pin))throw Error("Enter your 4–12 digit staff PIN.");
-  const a=await api("/api/auth",{action:"login",pin,ownerKey});S.employee=a.employee;staff=a.employee.firstName+" "+a.employee.lastName;
+  const pin=$("staffPin")?.value||"";
+  if(!/^\\d{1,32}$/.test(pin))throw Error("Enter your PIN.");
+  const a=await api("/api/auth",{action:"login",pin});S.employee=a.employee;staff=a.employee.firstName+" "+a.employee.lastName;
   S.access=(await api("/api/access")).permissions||{};
-  if(!can("orders"))throw Error("Your account has no Reception POS access.");
   await bootstrap();
   if(S.session&&S.session.employee_id!==S.employee.id&&!can("backoffice")){await api("/api/auth",{action:"logout"});S.employee=null;throw Error("Another cashier session is open. Ask an administrator to close it.");}
-  if(!S.session)S.session=(await api("/api/pos",{action:"open-cashier"})).session;
-  sessionOpen=true;openedAt=new Date(S.session.started_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});openedDate=new Date(S.session.started_at).toLocaleDateString();
-  $("staffPin").value="";if($("ownerKey"))$("ownerKey").value="";top();await ordersLoad();main();await show("main");
+  if(!S.session&&!can("backoffice"))S.session=(await api("/api/pos",{action:"open-cashier"})).session;
+  sessionOpen=!!S.session;openedAt=S.session?new Date(S.session.started_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"";openedDate=S.session?new Date(S.session.started_at).toLocaleDateString():"";
+  $("staffPin").value="";top();await ordersLoad();main();await show("main");
  }catch(e){S.employee=null;staff=null;top();text("loginError",e.message);}
 }
 async function logout(){
