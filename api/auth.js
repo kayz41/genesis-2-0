@@ -61,22 +61,29 @@ module.exports = async function handler(req, res) {
       const pinHash = await hashPin(pin), fingerprint = pinFingerprint(pin);
       const otpHash = crypto.createHmac("sha256", requiredSecret("GENESIS_OWNER_SETUP_KEY"))
         .update(email.trim().toLowerCase() + ":" + otp).digest("hex");
-      const result = await sql.transaction([
-        sql`UPDATE owner_setup_challenges SET consumed_at = now()
+      const result = await sql`WITH consumed AS (
+          UPDATE owner_setup_challenges SET consumed_at = now()
           WHERE id = (SELECT id FROM owner_setup_challenges
             WHERE lower(email) = ${email.trim().toLowerCase()} AND code_hash = ${otpHash}
               AND consumed_at IS NULL AND expires_at > now()
-            ORDER BY created_at DESC LIMIT 1)
-          RETURNING id`,
-        sql`INSERT INTO employees
-          (first_name, last_name, email, role, is_owner, pin_hash, pin_fingerprint, active, permissions)
-          VALUES (${firstName.trim()}, ${lastName.trim()}, ${email.trim().toLowerCase()}, 'admin', true, ${pinHash}, ${fingerprint}, true, '{"*":true}'::jsonb)
-          RETURNING id, first_name, last_name, email, role, is_owner`,
-        sql`INSERT INTO audit_events (actor_name_snapshot, action, entity_type, details)
-          VALUES (${firstName.trim() + " " + lastName.trim()}, 'OWNER_BOOTSTRAPPED', 'employee', '{"source":"first-run setup"}'::jsonb)`
-      ]);
-      if (!result[0].length) return jsonError(res, 403, "Email code is invalid or expired. Request a new code.");
-      const owner = result[1][0];
+            ORDER BY created_at DESC LIMIT 1 FOR UPDATE)
+          RETURNING id
+        ), created AS (
+          INSERT INTO employees
+            (first_name, last_name, email, role, is_owner, pin_hash, pin_fingerprint, active, permissions)
+          SELECT ${firstName.trim()}, ${lastName.trim()}, ${email.trim().toLowerCase()}, 'admin', true,
+            ${pinHash}, ${fingerprint}, true, '{"*":true}'::jsonb
+          FROM consumed
+          RETURNING id, first_name, last_name, email, role, is_owner
+        ), audited AS (
+          INSERT INTO audit_events (actor_name_snapshot, action, entity_type, details)
+          SELECT ${firstName.trim() + " " + lastName.trim()}, 'OWNER_BOOTSTRAPPED', 'employee',
+            '{"source":"first-run setup"}'::jsonb FROM created
+          RETURNING id
+        )
+        SELECT created.* FROM created JOIN audited ON true`;
+      if (!result.length) return jsonError(res, 403, "Email code is invalid or expired. Request a new code.");
+      const owner = result[0];
       const token = await createSession(sql, owner.id);
       res.setHeader("Set-Cookie", cookieHeader(token, 43200));
       return res.status(201).json({ ok: true, employee: owner });
