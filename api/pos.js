@@ -53,7 +53,7 @@ module.exports = async function handler(req, res) {
       if (action === "orders") {
         const limit = Math.min(200, Math.max(1, Number(req.query?.limit) || 50));
         const rows = await sql`SELECT o.id, o.order_number, o.ticket_number, o.status, o.total_ugx,
-            o.amount_paid_ugx, o.balance_ugx, o.occurred_at, o.cashier_name_snapshot,
+            o.amount_paid_ugx, o.balance_ugx, o.payment_summary, o.occurred_at, o.cashier_name_snapshot,
             COALESCE(json_agg(json_build_object('id', i.id, 'service', i.service_name_snapshot,
               'quantity', i.quantity, 'lineTotal', i.line_total_ugx, 'stylist', i.stylist_name_snapshot))
               FILTER (WHERE i.id IS NOT NULL), '[]'::json) AS items
