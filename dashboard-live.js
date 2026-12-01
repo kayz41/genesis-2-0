@@ -45,17 +45,34 @@ function renderTeam(){
  const total=list.reduce((n,x)=>n+x.sales,0);
  const body=$("#team tbody");if(body)body.innerHTML=list.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+x.orders+'</td><td>'+x.services+'</td><td>'+money(x.sales)+'</td><td>'+(total?((x.sales/total)*100).toFixed(1):"0.0")+'%</td></tr>').join("")||'<tr><td colspan="5">No stylist-attributed sales yet.</td></tr>';
 }
+function renderServiceMix(){
+ const groups={};DATA.orders.forEach(o=>o.items.forEach(i=>{const name=i.service||"Other";groups[name]=(groups[name]||0)+Number(i.lineTotal||0);}));
+ const list=Object.entries(groups).sort((a,b)=>b[1]-a[1]).slice(0,3),total=list.reduce((n,x)=>n+x[1],0);
+ const center=$("#overview .ringcenter b");if(center)center.textContent=DATA.orders.length;
+ const key=$("#overview .key");if(key)key.innerHTML=list.map((x,i)=>'<div class="keyrow"><span><i style="background:'+(["var(--gold)","var(--blue)","var(--green)"][i])+'"></i>'+esc(x[0])+'</span><b>'+(total?(x[1]/total*100).toFixed(1):"0.0")+'%</b></div>').join("")||'<div class="keyrow"><span>No services recorded</span><b>0%</b></div>';
+ const ring=$("#overview .ring");if(ring){let p=0;const stops=list.map((x,i)=>{const start=p;p+=total?x[1]/total*100:0;return ["var(--gold)","var(--blue)","var(--green)"][i]+" "+start+"% "+p+"%";});ring.style.background="conic-gradient("+stops.join(",")+")";}
+}
+function renderSalesObservations(){
+ const host=$("#sales .activity");if(!host)return;
+ const days={};DATA.orders.forEach(o=>{const k=o.date.toLocaleDateString("en",{weekday:"long"});days[k]=(days[k]||0)+o.amount;});
+ const peak=Object.entries(days).sort((a,b)=>b[1]-a[1])[0];
+ const services={};DATA.orders.forEach(o=>o.items.forEach(i=>services[i.service]=(services[i.service]||0)+Number(i.quantity||0)));
+ const top=Object.entries(services).sort((a,b)=>b[1]-a[1])[0];
+ const total=DATA.orders.reduce((n,o)=>n+o.amount,0),avg=DATA.orders.length?Math.round(total/DATA.orders.length):0;
+ host.innerHTML='<div class="event"><div class="eventico">↗</div><div><b>Peak day: '+esc(peak?.[0]||"No sales yet")+'</b><small>'+(peak?money(peak[1])+" recorded in the last 200 orders":"No order history yet")+'</small></div></div><div class="event"><div class="eventico">◉</div><div><b>Top service: '+esc(top?.[0]||"No services yet")+'</b><small>'+(top?top[1]+" units recorded":"No services recorded yet")+'</small></div></div><div class="event"><div class="eventico">▤</div><div><b>Average order: '+money(avg)+'</b><small>Based on the recent order history</small></div></div>';
+}
 function renderPayments(){
  const methods=DATA.methods||[],host=$("#payments .grid.threecol");if(!host)return;
  const names=["Cash","MTN Mobile Money","Airtel Money"],labels=["Cash collected","MTN Mobile Money","Airtel Money"];
  host.innerHTML=names.map((name,i)=>{const n=Number(methods.find(x=>x.method===name)?.amount_ugx||0);const total=methods.reduce((a,x)=>a+Number(x.amount_ugx||0),0);return '<div class="card"><div class="kpihead">'+labels[i]+'</div><div class="value">'+money(n)+'</div><div class="sub">'+(total?(n/total*100).toFixed(1):"0.0")+'% of today&#39;s recorded payments</div></div>';}).join("");
+ const ring=$("#payments .ring");if(ring){let p=0;const stops=names.map((name,i)=>{const v=Number(methods.find(x=>x.method===name)?.amount_ugx||0),start=p;p+=total?v/total*100:0;return ["var(--gold)","var(--blue)","var(--green)"][i]+" "+start+"% "+p+"%";});ring.style.background="conic-gradient("+stops.join(",")+")";}
 }
 function renderAudit(){
  const body=$("#logs");if(!body)return;
  body.innerHTML=DATA.audit.map(e=>'<tr><td>'+esc(new Date(e.created_at).toLocaleString())+'</td><td>'+esc(e.actor_name_snapshot)+'</td><td>'+esc(e.action)+'</td><td>'+esc(e.entity_type+" "+(e.entity_id||""))+'</td><td>PREVIEW</td></tr>').join("")||'<tr><td colspan="5">No audit events recorded.</td></tr>';
 }
 function hideDemo(){
- $$(".demo").forEach(x=>x.style.display="none");
+ $(".demo").forEach(x=>{if(!x.textContent.includes("Important"))x.style.display="none";});
  const foot=$(".footnote");if(foot)foot.textContent="PROJECT GENESIS · SALON DE STYLES · LIVE PREVIEW DATA";
  const side=$(".sidefoot");if(side)side.innerHTML="<strong>LIVE GENESIS PREVIEW</strong>Authenticated management dashboard · database-backed records";
  const pill=$(".topright .pill");if(pill)pill.textContent="● LIVE PREVIEW";
@@ -79,7 +96,7 @@ async function start(){
   const crumb=$(".crumb");if(crumb)crumb.textContent="Salon de Styles / Management / "+me.employee.role;
   const avatar=$(".avatar");if(avatar)avatar.textContent=(me.employee.firstName[0]||"G").toUpperCase();
   $(".nav button").forEach(b=>b.addEventListener("click",()=>{$(".nav button").forEach(x=>x.classList.remove("active"));$(".page").forEach(x=>x.classList.remove("active"));b.classList.add("active");$("#"+b.dataset.page)?.classList.add("active");window.scrollTo({top:0,behavior:"smooth"});}));
-  hideDemo();renderKPIs($("#range").value);renderRecent(DATA.orders);renderCharts();renderTeam();renderPayments();renderAudit();
+  hideDemo();renderKPIs($("#range").value);renderRecent(DATA.orders);renderCharts();renderTeam();renderServiceMix();renderPayments();renderAudit();renderSalesObservations();
   $("#range").onchange=e=>{renderKPIs(e.target.value);renderRecent(DATA.orders);};
   $("#export").onclick=exportLive;
   $("#search").oninput=e=>{$$("#logs tr").forEach(r=>r.style.display=r.textContent.toLowerCase().includes(e.target.value.toLowerCase())?"":"none");};
