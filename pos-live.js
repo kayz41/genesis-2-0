@@ -13,7 +13,7 @@ async function api(url,body){
 function text(id,v){if($(id))$(id).textContent=v??"";}
 function can(a){return !!S.access[a]||!!S.employee?.isOwner||S.employee?.role==="admin";}
 function top(){text("topStaff",S.employee?S.employee.firstName+" "+S.employee.lastName+" · "+S.employee.role.toUpperCase():"Not signed in");}
-function legacyOrder(o){return {dbId:o.id,id:o.order_number,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",reference:o.payment_reference||"",lines:(o.items||[]).map(i=>({itemId:i.id,service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
+function legacyOrder(o){return {dbId:o.id,id:o.order_number,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",reference:o.payment_reference||"",sessionId:o.cashier_session_id,lines:(o.items||[]).map(i=>({itemId:i.id,service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
 async function bootstrap(){const b=await api("/api/pos?action=bootstrap");S.services=b.services||[];S.stylists=b.stylists||[];S.categories=b.categories||[];S.session=b.cashierSession||null;S.settings=b.settings||null;barbers=S.stylists.map(x=>x.display_name);services=S.services.map(x=>({id:x.id,name:x.name,category:x.category_name||"General",price:Number(x.price_ugx)}));}
 async function ordersLoad(){const b=await api("/api/pos?action=orders&limit=200");S.orders=(b.orders||[]).map(legacyOrder);orders=S.orders;}
 function main(){text("menuSessionTitle",S.employee?(S.session?"Cashier session open · ":"Signed in · ")+S.employee.firstName+" "+S.employee.lastName:"No cashier signed in");text("menuSessionDetail",S.session?"Session opened "+new Date(S.session.started_at).toLocaleString():"Sign in to open a cashier session.");text("orderCashier",S.session?"Session open · "+(S.employee?.firstName||""):"No open cashier session");}
@@ -136,11 +136,16 @@ async function reports(){
  p.textContent=(b.paymentMethods||[]).map(x=>x.method+": "+cash(x.amount_ugx)).join(" · ");
 }
 async function cashout(){
- const todayKey=new Date().toLocaleDateString();const mine=S.orders.filter(o=>o.date===todayKey),paid=mine.filter(o=>o.status==="SETTLED"),pending=mine.filter(o=>o.status==="PENDING");
- text("outCashier",staff);text("outStarted",S.session?new Date(S.session.started_at).toLocaleString():"—");text("outClosing",new Date().toLocaleString());text("outOrders",mine.length);text("outPaidOrders",paid.length);text("outPendingOrders",pending.length);text("outSales",cash(paid.reduce((n,o)=>n+o.total,0)));
- const b=await api("/api/pos?action=reports"),m=b.paymentMethods||[];
- text("outCash",cash(m.find(x=>x.method==="Cash")?.amount_ugx||0));text("outMtn",cash(m.find(x=>x.method==="MTN Mobile Money")?.amount_ugx||0));text("outAirtel",cash(m.find(x=>x.method==="Airtel Money")?.amount_ugx||0));
- text("dayOrders",mine.length);text("dayPaidOrders",paid.length);text("dayPendingOrders",pending.length);text("daySales",cash(paid.reduce((n,o)=>n+o.total,0)));text("dayGrandTotal",cash(paid.reduce((n,o)=>n+o.total,0)));
+ const mine=S.session?S.orders.filter(o=>o.sessionId===S.session.id):[];
+ const sessionSummary=S.session?await api("/api/pos?action=cashier-summary&sessionId="+encodeURIComponent(S.session.id)):null;
+ const report=await api("/api/pos?action=reports");
+ const totals=sessionSummary?.totals||{order_count:0,paid_order_count:0,pending_order_count:0,sales_ugx:0};
+ const methods=sessionSummary?.paymentMethods||[];
+ const day=sessionSummary?.businessDay||report.today||{order_count:0,paid_order_count:0,pending_order_count:0,sales_ugx:0};
+ text("outCashier",S.session?.employee_name_snapshot||staff);text("outStarted",S.session?new Date(S.session.started_at).toLocaleString():"—");text("outClosing",new Date().toLocaleString());
+ text("outOrders",totals.order_count);text("outPaidOrders",totals.paid_order_count);text("outPendingOrders",totals.pending_order_count);text("outSales",cash(totals.sales_ugx));
+ text("outCash",cash(methods.find(x=>x.method==="Cash")?.amount_ugx||0));text("outMtn",cash(methods.find(x=>x.method==="MTN Mobile Money")?.amount_ugx||0));text("outAirtel",cash(methods.find(x=>x.method==="Airtel Money")?.amount_ugx||0));
+ text("dayOrders",day.order_count);text("dayPaidOrders",day.paid_order_count);text("dayPendingOrders",day.pending_order_count);text("daySales",cash(day.sales_ugx||day.collected_ugx||0));text("daySessions",sessionSummary?.closedSessions||0);text("dayGrandTotal",cash(day.sales_ugx||day.collected_ugx||0));
 }
 async function backoffice(){
  await bootstrap();servicesRender();stylistsRender();categoriesRender();settingsRender();
