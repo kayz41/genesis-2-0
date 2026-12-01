@@ -1,20 +1,20 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Genesis Owner Setup</title><style>
 :root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#0b0c0f;color:#f4f5f7;font:15px/1.5 system-ui,Arial;display:grid;min-height:100vh;place-items:center;padding:20px}.card{width:min(480px,100%);background:#17191f;border:1px solid #383b44;border-radius:18px;padding:26px}.eyebrow{color:#d9b46b;font-size:11px;letter-spacing:.16em;font-weight:800}h1{font-size:24px;margin:8px 0}p{color:#aeb4bf;font-size:13px}.field{display:grid;gap:6px;margin:14px 0}.field label{font-size:12px;color:#c5cad3}.field input{background:#0f1115;border:1px solid #363a43;border-radius:9px;padding:12px;color:white;font-size:15px;width:100%}.btn{width:100%;border:0;border-radius:9px;padding:13px;background:#d9b46b;color:#17130c;font-weight:800;cursor:pointer}.error{color:#ef9c9c;min-height:20px;font-size:12px}.small{font-size:11px}.hidden{display:none!important}.step{font-size:10px;color:#d9b46b;letter-spacing:.15em;font-weight:800}
-</style></head><body><main class="card"><div class="eyebrow">PROJECT GENESIS · FIRST RUN</div><h1>Secure owner setup</h1><p class="step" id="stepLabel">STEP 1 OF 2 · VERIFY EMAIL</p>
+.modalCard{width:min(480px,100%);background:#17191f;border:1px solid #6b5735;border-radius:18px;padding:26px;box-shadow:0 24px 90px #000b}#credentialsStep:not(.hidden){position:fixed;inset:0;z-index:10;background:#050609ed;display:grid;place-items:center;overflow:auto;padding:20px}.modalCard .field{margin:12px 0}</style></head><body><main class="card"><div class="eyebrow">PROJECT GENESIS · FIRST RUN</div><h1>Secure owner setup</h1><p class="step" id="stepLabel">STEP 1 OF 2 · VERIFY EMAIL</p>
 <section id="verifyStep"><p>First, verify the registered owner email. Your private credentials are created only after this code is accepted.</p>
 <div class="field"><label>Owner email</label><input id="email" type="email" value="joelkayima651@gmail.com" readonly></div>
 <button class="btn" id="sendCode" type="button">SEND EMAIL CODE</button>
 <div class="field"><label>8-digit email code</label><input id="otp" inputmode="numeric" maxlength="8" autocomplete="one-time-code"></div>
 <button class="btn" id="verifyCode" type="button">VERIFY CODE</button></section>
-<section id="credentialsStep" class="hidden"><p>Email verified. Now create your own private owner credentials. The owner key is separate from your PIN and can be 8–128 characters of your choice.</p>
+<section id="credentialsStep" class="hidden"><div class="modalCard"><p>Email verified. Now create your own private owner credentials. The owner key is separate from your PIN and can be 8–128 characters of your choice.</p>
 <div class="field"><label>First name</label><input id="first" autocomplete="given-name" maxlength="80"></div>
 <div class="field"><label>Last name</label><input id="last" autocomplete="family-name" maxlength="80"></div>
 <div class="field"><label>Private owner PIN (4–32 digits)</label><input id="pin" type="password" inputmode="numeric" maxlength="32" autocomplete="new-password"></div>
 <div class="field"><label>Confirm owner PIN</label><input id="confirmPin" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password"></div>
 <div class="field"><label>Private owner key (8–128 characters)</label><input id="ownerKey" type="password" minlength="8" maxlength="128" autocomplete="new-password"></div>
 <div class="field"><label>Confirm private owner key</label><input id="confirmKey" type="password" minlength="8" maxlength="128" autocomplete="new-password"></div>
-<button class="btn" id="createOwner" type="button">CREATE MY OWNER ACCOUNT</button></section>
+<button class="btn" id="createOwner" type="button">CREATE MY OWNER ACCOUNT</button></div></section>
 <div class="error" id="error" role="alert"></div><p class="small">The email code is one-time and expires after 10 minutes. Your PIN and owner key are stored as secure password hashes. Keep the owner key private; staff use their own assigned PINs.</p></main>
 <script>
 let setupToken="";
