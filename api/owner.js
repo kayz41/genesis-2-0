@@ -25,14 +25,21 @@ module.exports = async function handler(req, res) {
     const body = req.body || {};
     if (body.action === "create-employee") {
       const { firstName, lastName, role, pin } = body;
-      if (!firstName?.trim() || !lastName?.trim() || !["cashier", "admin"].includes(role) || !validPin(pin)) {
-        return jsonError(res, 400, "Provide employee name, role and a 4–12 digit PIN chosen by the owner");
+      const permissions = body.permissions === undefined ? {} : body.permissions;
+      if (!firstName?.trim() || !lastName?.trim() || !["cashier", "admin"].includes(role) || !validPin(pin) ||
+          !permissions || typeof permissions !== "object" || Array.isArray(permissions)) {
+        return jsonError(res, 400, "Provide employee name, role, owner-selected PIN and valid permissions");
       }
-      const hash = await hashPin(pin), fingerprint = pinFingerprint(pin);
+      const allowedPermissions = ["orders", "cashier", "reports", "void"];
+      if (Object.keys(permissions).some(key => !allowedPermissions.includes(key)) ||
+          Object.values(permissions).some(value => typeof value !== "boolean")) {
+        return jsonError(res, 400, "Invalid staff permissions");
+      }
+      const hash = await hashPin(pin), fingerprint = pinFingerprint(pin), permissionJson = JSON.stringify(permissions);
       const result = await sql.transaction([
         sql`INSERT INTO employees (first_name, last_name, role, pin_hash, pin_fingerprint, active, permissions)
-          VALUES (${firstName.trim()}, ${lastName.trim()}, ${role}, ${hash}, ${fingerprint}, true, '{}'::jsonb)
-          RETURNING id, first_name, last_name, role, active, is_owner`,
+          VALUES (${firstName.trim()}, ${lastName.trim()}, ${role}, ${hash}, ${fingerprint}, true, ${permissionJson}::jsonb)
+          RETURNING id, first_name, last_name, role, active, is_owner, permissions`,
         sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, details)
           VALUES (${actor.id}, ${actorName}, 'EMPLOYEE_CREATED_AND_PIN_ASSIGNED', 'employee',
             jsonb_build_object('firstName', ${firstName.trim()}, 'lastName', ${lastName.trim()}, 'role', ${role}))`
