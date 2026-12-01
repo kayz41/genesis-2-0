@@ -6,6 +6,7 @@ const REQUIRED_TABLES = [
   "service_categories",
   "services",
   "salon_settings",
+  "system_settings",
   "cashier_sessions",
   "orders",
   "order_items",
