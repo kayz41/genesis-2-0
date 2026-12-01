@@ -36,7 +36,7 @@ module.exports = async function handler(req, res) {
       const actor = await gate(req, res, sql, area);
       if (!actor) return;
       if (action === "bootstrap" || action === "services") {
-        const [services, stylists, settings, session] = await Promise.all([
+        const [services, stylists, settings, session, categories] = await Promise.all([
           sql`SELECT s.id, s.name, s.price_ugx, s.prompt_for_price, s.prompt_for_quantity,
               s.category_id, c.name AS category_name
             FROM services s LEFT JOIN service_categories c ON c.id = s.category_id
@@ -44,10 +44,11 @@ module.exports = async function handler(req, res) {
           sql`SELECT id, display_name FROM stylists WHERE active = true ORDER BY display_name`,
           sql`SELECT salon_name, address, city, region, phone_number FROM salon_settings WHERE singleton = true LIMIT 1`,
           sql`SELECT id, employee_id, employee_name_snapshot, started_at
-            FROM cashier_sessions WHERE status = 'open' LIMIT 1`
+            FROM cashier_sessions WHERE status = 'open' LIMIT 1`,
+          sql`SELECT id, name, sort_order FROM service_categories WHERE active = true ORDER BY sort_order, name`
         ]);
         return res.status(200).json({ ok: true, services, stylists, settings: settings[0] || null,
-          cashierSession: session[0] || null });
+          cashierSession: session[0] || null, categories });
       }
       if (action === "orders") {
         const limit = Math.min(200, Math.max(1, Number(req.query?.limit) || 50));
@@ -86,7 +87,7 @@ module.exports = async function handler(req, res) {
 
     const body = req.body || {};
     const action = body.action;
-    const area = action === "manage-service" ? "services" :
+    const area = action === "manage-service" || action === "manage-category" ? "services" :
       action === "manage-stylist" ? "stylists" :
       action === "update-settings" ? "settings" :
       action === "void-order" ? "void" : "orders";
@@ -230,6 +231,19 @@ module.exports = async function handler(req, res) {
         SELECT eligible.id FROM eligible JOIN logged ON logged.id = eligible.id`;
       if (!rows.length) return jsonError(res, 409, "Order not found, already void, or has payments; a refund workflow is required");
       return res.status(200).json({ ok: true });
+    }
+    if (action === "manage-category") {
+      const { id, name, active = true, sortOrder = 0 } = body;
+      if (typeof name !== "string" || !name.trim() || typeof active !== "boolean" ||
+          !Number.isInteger(sortOrder) || sortOrder < 0) return jsonError(res, 400, "Enter a valid service category");
+      const rows = id
+        ? await sql`UPDATE service_categories SET name = ${name.trim()}, active = ${active},
+            sort_order = ${sortOrder}, updated_at = now() WHERE id = ${id} RETURNING id, name, sort_order, active`
+        : await sql`INSERT INTO service_categories (name, active, sort_order)
+            VALUES (${name.trim()}, ${active}, ${sortOrder}) RETURNING id, name, sort_order, active`;
+      if (!rows.length) return jsonError(res, 404, "Category not found");
+      await audit(sql, actor, id ? "SERVICE_CATEGORY_UPDATED" : "SERVICE_CATEGORY_CREATED", "service_category", rows[0].id);
+      return res.status(id ? 200 : 201).json({ ok: true, category: rows[0] });
     }
     if (action === "manage-service") {
       const { id, name, categoryId, price, promptForPrice = false, promptForQuantity = false, active = true } = body;
