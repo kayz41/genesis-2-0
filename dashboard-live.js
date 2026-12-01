@@ -39,7 +39,7 @@ function renderTeam(){
 function renderPayments(){
  const methods=DATA.methods||[],host=$("#payments .grid.threecol");if(!host)return;
  const names=["Cash","MTN Mobile Money","Airtel Money"],labels=["Cash collected","MTN Mobile Money","Airtel Money"];
- host.innerHTML=names.map((name,i)=>{const n=Number(methods.find(x=>x.method===name)?.amount_ugx||0);const total=methods.reduce((a,x)=>a+Number(x.amount_ugx||0),0);return '<div class="card"><div class="kpihead">'+labels[i]+'</div><div class="value">'+money(n)+'</div><div class="sub">'+(total?(n/total*100).toFixed(1):"0.0")+'% of today's recorded payments</div></div>';}).join("");
+ host.innerHTML=names.map((name,i)=>{const n=Number(methods.find(x=>x.method===name)?.amount_ugx||0);const total=methods.reduce((a,x)=>a+Number(x.amount_ugx||0),0);return '<div class="card"><div class="kpihead">'+labels[i]+'</div><div class="value">'+money(n)+'</div><div class="sub">'+(total?(n/total*100).toFixed(1):"0.0")+'% of today&#39;s recorded payments</div></div>';}).join("");
 }
 function renderAudit(){
  const body=$("#logs");if(!body)return;
