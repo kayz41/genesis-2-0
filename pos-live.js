@@ -43,8 +43,8 @@ async function show(id){
 async function login(){
  text("loginError","");
  try{
-  const pin=$("staffPin").value;if(!/^\d{4,12}$/.test(pin))throw Error("Enter your 4–12 digit staff PIN.");
-  const a=await api("/api/auth",{action:"login",pin});S.employee=a.employee;staff=a.employee.firstName+" "+a.employee.lastName;
+  const pin=$("staffPin")?.value||"";const ownerKey=$("ownerKey")?.value||"";if(!/^\d{4,12}$/.test(pin))throw Error("Enter your 4–12 digit staff PIN.");
+  const a=await api("/api/auth",{action:"login",pin,ownerKey});S.employee=a.employee;staff=a.employee.firstName+" "+a.employee.lastName;
   S.access=(await api("/api/access")).permissions||{};
   if(!can("orders"))throw Error("Your account has no Reception POS access.");
   await bootstrap();
