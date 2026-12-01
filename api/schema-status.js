@@ -42,6 +42,9 @@ module.exports = async function handler(req, res) {
     `;
     const present = new Set(rows.map((row) => row.table_name));
     const missing = REQUIRED_TABLES.filter((name) => !present.has(name));
+    const ownerKeyColumn = await sql`SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'employees' AND column_name = 'owner_key_hash' LIMIT 1`;
+    if (!ownerKeyColumn.length) missing.push("employees.owner_key_hash");
 
     return res.status(missing.length ? 503 : 200).json({
       ok: missing.length === 0,
