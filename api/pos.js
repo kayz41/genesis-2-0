@@ -53,7 +53,7 @@ module.exports = async function handler(req, res) {
       if (action === "orders") {
         const limit = Math.min(200, Math.max(1, Number(req.query?.limit) || 50));
         const rows = await sql`SELECT o.id, o.order_number, o.ticket_number, o.status, o.total_ugx,
-            o.amount_paid_ugx, o.balance_ugx, o.payment_summary, o.occurred_at, o.cashier_name_snapshot,
+            o.amount_paid_ugx, o.balance_ugx, o.payment_summary, o.payment_reference, o.occurred_at, o.cashier_name_snapshot,
             COALESCE(json_agg(json_build_object('id', i.id, 'service', i.service_name_snapshot,
               'quantity', i.quantity, 'lineTotal', i.line_total_ugx, 'stylist', i.stylist_name_snapshot))
               FILTER (WHERE i.id IS NOT NULL), '[]'::json) AS items
@@ -72,7 +72,7 @@ module.exports = async function handler(req, res) {
             AND (${actor.is_owner || actor.role === "admin"} OR cashier_employee_id = ${actor.id})`;
         const methods = await sql`SELECT p.method, COALESCE(sum(p.amount_ugx),0)::bigint AS amount_ugx
           FROM payments p JOIN orders o ON o.id = p.order_id
-          WHERE p.created_at >= date_trunc('day', now()) AND o.status NOT IN ('void', 'combined')
+          WHERE p.created_at >= (date_trunc('day', now() AT TIME ZONE 'Africa/Kampala') AT TIME ZONE 'Africa/Kampala') AND o.status NOT IN ('void', 'combined')
             AND (${actor.is_owner || actor.role === "admin"} OR o.cashier_employee_id = ${actor.id})
           GROUP BY p.method ORDER BY p.method`;
         return res.status(200).json({ ok: true, today: rows[0], paymentMethods: methods });
@@ -153,14 +153,18 @@ module.exports = async function handler(req, res) {
         prepared.push({ service, stylist, price, quantity: item.quantity, lineTotal });
       }
       const gratuity = body.gratuity === undefined ? 0 : body.gratuity;
-      if (!money(gratuity) || !Number.isSafeInteger(subtotal + gratuity)) return jsonError(res, 400, "Invalid gratuity");
+      const paymentReference = body.paymentReference === undefined ? null : body.paymentReference;
+      if (!money(gratuity) || !Number.isSafeInteger(subtotal + gratuity) ||
+          (paymentReference !== null && (typeof paymentReference !== "string" || paymentReference.trim().length > 160))) {
+        return jsonError(res, 400, "Invalid gratuity or payment reference");
+      }
       const id = crypto.randomUUID();
       const ref = "GN-" + Date.now().toString(36).toUpperCase() + "-" + crypto.randomBytes(2).toString("hex").toUpperCase();
       const queries = [sql`INSERT INTO orders
         (id, order_number, ticket_number, status, cashier_employee_id, cashier_name_snapshot, cashier_session_id,
-         subtotal_ugx, gratuity_ugx, total_ugx, balance_ugx)
+         subtotal_ugx, gratuity_ugx, total_ugx, balance_ugx, payment_reference)
         VALUES (${id}, ${ref}, ${ref}, 'pending', ${actor.id}, ${actorName(actor)}, ${session[0].id},
-         ${subtotal}, ${gratuity}, ${subtotal + gratuity}, ${subtotal + gratuity})`];
+         ${subtotal}, ${gratuity}, ${subtotal + gratuity}, ${subtotal + gratuity}, ${paymentReference?.trim() || null})`];
       for (const item of prepared) queries.push(sql`INSERT INTO order_items
         (order_id, service_id, service_name_snapshot, category_name_snapshot, unit_price_ugx,
          quantity, line_total_ugx, stylist_id, stylist_name_snapshot)
@@ -178,9 +182,11 @@ module.exports = async function handler(req, res) {
     }
     if (action === "add-payment") {
       const { orderId, amount, tendered, method } = body;
+      const reference = body.reference === undefined ? null : body.reference;
       if (typeof orderId !== "string" || !money(amount) || amount < 1 ||
-          !money(tendered) || tendered < amount || !PAYMENT_METHODS.includes(method)) {
-        return jsonError(res, 400, "Enter a valid payment amount, tender and method");
+          !money(tendered) || tendered < amount || !PAYMENT_METHODS.includes(method) ||
+          (reference !== null && (typeof reference !== "string" || reference.trim().length > 160))) {
+        return jsonError(res, 400, "Enter a valid payment amount, tender, method and reference");
       }
       const change = method === "Cash" ? tendered - amount : 0;
       const paymentId = crypto.randomUUID();
@@ -189,19 +195,21 @@ module.exports = async function handler(req, res) {
           UPDATE orders SET amount_paid_ugx = amount_paid_ugx + ${amount},
             balance_ugx = balance_ugx - ${amount}, change_ugx = change_ugx + ${change},
             status = CASE WHEN balance_ugx - ${amount} = 0 THEN 'settled' ELSE 'pending' END,
-            payment_summary = ${method}, updated_at = now()
+            payment_summary = ${method},
+            payment_reference = COALESCE(NULLIF(${reference?.trim() || ""}, ''), payment_reference),
+            updated_at = now()
           WHERE id = ${orderId} AND status <> 'void' AND balance_ugx >= ${amount}
           RETURNING id, amount_paid_ugx, balance_ugx, change_ugx, status
         ), inserted AS (
           INSERT INTO payments
-            (id, order_id, amount_ugx, tendered_ugx, change_ugx, method, received_by_employee_id, received_by_name_snapshot)
-          SELECT ${paymentId}, id, ${amount}, ${tendered}, ${change}, ${method}, ${actor.id}, ${actorName(actor)}
+            (id, order_id, amount_ugx, tendered_ugx, change_ugx, method, reference, received_by_employee_id, received_by_name_snapshot)
+          SELECT ${paymentId}, id, ${amount}, ${tendered}, ${change}, ${method}, ${reference?.trim() || null}, ${actor.id}, ${actorName(actor)}
           FROM updated RETURNING id
         ), logged AS (
           INSERT INTO audit_events
             (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
           SELECT ${actor.id}, ${actorName(actor)}, 'PAYMENT_RECEIVED', 'order', id,
-            jsonb_build_object('amountUgx', ${amount}, 'method', ${method})
+            jsonb_build_object('amountUgx', ${amount}, 'method', ${method}, 'reference', ${reference?.trim() || null})
           FROM updated RETURNING id
         )
         SELECT updated.* FROM updated JOIN inserted ON true JOIN logged ON true`;
