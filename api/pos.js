@@ -1,6 +1,6 @@
 const crypto = require("node:crypto");
 const {
-  getSql, requirePermission, jsonError
+  getSql, requirePermission, requireEmployee, effectivePermissions, jsonError
 } = require("./_lib/security");
 
 const PAYMENT_METHODS = ["Cash", "MTN Mobile Money", "Airtel Money", "Card", "Cheque", "Gift Card"];
@@ -34,8 +34,17 @@ module.exports = async function handler(req, res) {
       const area = action === "reports" ? "reports" : action === "audit" ? "audit" :
         action === "cashier-summary" ? "cashier" :
         action === "services" ? "services" : action === "stylists" ? "stylists" : "orders";
-      const actor = await gate(req, res, sql, area);
-      if (!actor) return;
+      let actor;
+      if (action === "bootstrap") {
+        actor = await requireEmployee(req, sql);
+        if (!actor) return jsonError(res, 401, "Sign-in required");
+        const permissions = effectivePermissions(actor);
+        if (!permissions.orders && !permissions.backoffice)
+          return jsonError(res, 403, "You do not have access to this area");
+      } else {
+        actor = await gate(req, res, sql, area);
+        if (!actor) return;
+      }
       if (action === "bootstrap" || action === "services") {
         const [services, stylists, settings, session, categories, systemSettings] = await Promise.all([
           sql`SELECT s.id, s.name, s.price_ugx, s.prompt_for_price, s.prompt_for_quantity,
