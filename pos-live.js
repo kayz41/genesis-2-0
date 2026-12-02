@@ -152,7 +152,7 @@ async function cashout(){
 }
 async function backoffice(){
  await bootstrap();servicesRender();stylistsRender();categoriesRender();settingsRender();
- if(can("employees"))await employeesRender();
+ if(S.employee?.isOwner||S.employee?.role==="admin")await employeesRender();
  if(can("audit"))await auditRender();
 }
 function categoriesRender(){
