@@ -69,7 +69,7 @@ module.exports = async function handler(req, res) {
       sql`SELECT COALESCE(sum(o.total_ugx),0)::bigint AS gross_sales, count(*)::int AS order_count
         FROM orders o WHERE o.status='settled' AND o.amount_paid_ugx >= o.total_ugx
           AND o.occurred_at >= ${prevFrom}::timestamptz AND o.occurred_at < ${prevTo}::timestamptz`,
-      sql`SELECT date_trunc('day', o.occurred_at AT TIME ZONE ${timezone})::date::text AS day,
+      sql`SELECT date_trunc(CASE WHEN ${p.type} = 'today' THEN 'hour' ELSE 'day' END, o.occurred_at AT TIME ZONE ${timezone})::text AS day,
           COALESCE(sum(o.total_ugx),0)::bigint AS revenue,
           count(*)::int AS orders
         FROM orders o WHERE o.status='settled' AND o.amount_paid_ugx >= o.total_ugx
