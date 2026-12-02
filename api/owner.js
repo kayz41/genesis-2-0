@@ -27,7 +27,7 @@ module.exports = async function handler(req, res) {
 
     const body = req.body || {};
     if (body.action === "set-my-pin") {
-      if (!validPin(body.pin)) return jsonError(res, 400, "PIN must contain 1–32 digits");
+      if (!validPin(body.pin)) return jsonError(res, 400, "PIN must contain exactly 4 digits");
       const hash = await hashPin(body.pin), fingerprint = pinFingerprint(body.pin);
       await sql.transaction([
         sql`UPDATE employees SET pin_hash = ${hash}, pin_fingerprint = ${fingerprint}, updated_at = now()
@@ -43,7 +43,7 @@ module.exports = async function handler(req, res) {
       const { role, pin } = body;
       const permissions = body.permissions === undefined ? {} : body.permissions;
       if (!firstName || !lastName || !["cashier", "admin"].includes(role) || !validPin(pin))
-        return jsonError(res, 400, "Provide first name, last name, role and a 1–32 digit PIN");
+        return jsonError(res, 400, "Provide first name, last name, role and a 4-digit PIN");
       if (!permissions || typeof permissions !== "object" || Array.isArray(permissions) ||
           Object.keys(permissions).some(key => !ACCESS_AREAS.includes(key)) ||
           Object.values(permissions).some(value => typeof value !== "boolean"))
@@ -67,7 +67,7 @@ module.exports = async function handler(req, res) {
       if (!target.length) return jsonError(res, 404, "Employee not found");
       if (target[0].is_owner && !actor.is_owner) return jsonError(res, 403, "Only the primary owner can manage the owner account");
       if (body.action === "set-pin") {
-        if (!validPin(body.pin)) return jsonError(res, 400, "PIN must contain 1–32 digits");
+        if (!validPin(body.pin)) return jsonError(res, 400, "PIN must contain exactly 4 digits");
         const hash = await hashPin(body.pin), fingerprint = pinFingerprint(body.pin);
         await sql.transaction([
           sql`UPDATE employees SET pin_hash = ${hash}, pin_fingerprint = ${fingerprint}, updated_at = now() WHERE id = ${employeeId}`,
