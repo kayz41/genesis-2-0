@@ -226,8 +226,8 @@ function bind(){
  document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>show(b.dataset.view));
 }
 async function start(){
- bind();top();view("login");
- try{await api("/api/health");}catch(e){text("loginError","Database unavailable: "+e.message);return;}
+ bind();top();view("main");
+ try{await api("/api/health");}catch(e){text("menuSessionDetail","Database unavailable: "+e.message);return;}
  try{const me=await api("/api/auth");S.employee=me.employee;staff=me.employee.firstName+" "+me.employee.lastName;S.access=(await api("/api/access")).permissions||{};if(!can("orders"))throw Error("Your account has no Reception POS access.");await bootstrap();await ordersLoad();top();await show("main");}catch{}
 }
 window.show=show;window.renderMain=main;window.renderLines=renderLines;window.renderRecall=recall;window.renderReports=reports;window.renderOut=cashout;window.renderBarbers=backoffice;window.openSettlement=openSettle;
