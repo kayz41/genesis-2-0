@@ -76,6 +76,13 @@ function renderActivity(d){
  const alertRows=d.alerts||[];
  $("#pending-alerts").innerHTML=alertRows.map(x=>'<div class="event"><div class="eventico">!</div><div><b>'+esc(x.action.replaceAll("_"," "))+'</b><small>'+esc(x.actor||"System")+' · '+esc(dateText(x.created_at))+'</small></div></div>').join("")||'<div class="sub">No pending alerts</div>';
 }
+function renderObservations(d){
+ const host=$("#sales-observations");if(!host)return;
+ const peak=(d.sales||[]).slice().sort((a,b)=>Number(b.revenue)-Number(a.revenue))[0];
+ const top=(d.services||[])[0];
+ const total=Number(d.summary.grossSales||0),count=Number(d.summary.orderCount||0);
+ host.innerHTML=count?'<div class="event"><div class="eventico">↗</div><div><b>Highest revenue interval: '+esc(peak?.day||"—")+'</b><small>'+money(peak?.revenue||0)+'</small></div></div><div class="event"><div class="eventico">◉</div><div><b>Leading service: '+esc(top?.name||"—")+'</b><small>'+money(top?.sales||0)+' in paid orders</small></div></div><div class="event"><div class="eventico">▤</div><div><b>Average order value: '+money(d.summary.averageOrderValue)+'</b><small>'+count+' paid and settled orders</small></div></div>':'<div class="sub">No sales recorded yet</div>';
+}
 function renderRecent(d){
  const rows=d.recentOrders||[];
  $("#recent").innerHTML=rows.filter(x=>x.status==="settled").map(x=>'<tr><td>'+esc(x.order_number)+'</td><td>'+esc(new Date(x.occurred_at).toLocaleTimeString())+'</td><td>'+esc(x.staff||"Unassigned")+'</td><td>'+esc(x.services||"—")+'</td><td>'+esc(x.payment_summary||"—")+'</td><td>'+money(x.total_ugx)+'</td><td><span class="status">SETTLED</span></td></tr>').join("")||'<tr><td colspan="7">No sales recorded yet</td></tr>';
@@ -93,7 +100,7 @@ function renderOperations(d){
  $("#operations").innerHTML=items.map((x,i)=>'<div class="event"><div class="eventico">'+(i===0&&o.database==="connected"?"✓":"·")+'</div><div><b>'+esc(x[0])+'</b><small>'+esc(x[1])+'</small></div></div>').join("");
 }
 function render(d){
- state.data=d;renderKpis(d);renderChart(d);renderServices(d);renderStaff(d);renderPayments(d);renderActivity(d);renderRecent(d);renderOperations(d);
+ state.data=d;renderKpis(d);renderChart(d);renderServices(d);renderStaff(d);renderPayments(d);renderActivity(d);renderRecent(d);renderOperations(d);renderObservations(d);
  const title=$(".heading h1");if(title&&!title.dataset.personalized){title.textContent="Owner dashboard";title.dataset.personalized="1";}
  const foot=$(".sidefoot");if(foot)foot.innerHTML="<strong>GENESIS LIVE</strong>Authenticated Owner Dashboard · Neon records";
 }
