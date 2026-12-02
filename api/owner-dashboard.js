@@ -45,7 +45,7 @@ module.exports = async function handler(req, res) {
     const employee = await requireEmployee(req, sql);
     if (!employee) return jsonError(res, 401, "Sign-in required");
     const permissions = effectivePermissions(employee);
-    if (!(employee.is_owner || employee.role === "admin" || permissions.reports === true))
+    if (!(employee.is_owner || employee.role === "admin" || (employee.role === "manager" && permissions.reports === true)))
       return jsonError(res, 403, "Owner dashboard access required");
 
     const p = periodFor(req.query || {});
