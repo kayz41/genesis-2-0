@@ -50,9 +50,9 @@ function renderChart(d){
  }
 }
 function renderServices(d){
- const rows=d.services||[],total=rows.reduce((n,x)=>n+Number(x.sales),0);
+ const rows=d.services||[],total=Number(d.summary.orderCount||0);
  $("#service-count").textContent=Number(d.summary.orderCount||0).toLocaleString();
- $("#service-key").innerHTML=rows.length?rows.slice(0,5).map((x,i)=>'<div class="keyrow"><span><i style="background:'+["var(--gold)","var(--blue)","var(--green)"][i%3]+'"></i>'+esc(x.name)+'</span><b>'+(total?(Number(x.sales)/total*100).toFixed(1):"0.0")+'%</b></div>').join(""):'<div class="sub">No services sold yet</div>';
+ $("#service-key").innerHTML=rows.length?rows.slice(0,5).map((x,i)=>'<div class="keyrow"><span><i style="background:'+["var(--gold)","var(--blue)","var(--green)"][i%3]+'"></i>'+esc(x.name)+'</span><b>'+(total?(Number(x.orders)/total*100).toFixed(1):"0.0")+'%</b></div>').join(""):'<div class="sub">No services sold yet</div>';
  const ring=$("#overview .ring");if(ring){let p=0;const colors=["var(--gold)","var(--blue)","var(--green)"];const stops=rows.slice(0,5).map((x,i)=>{const start=p;p+=total?Number(x.sales)/total*100:0;return colors[i%3]+" "+start+"% "+p+"%";});ring.style.background=stops.length?"conic-gradient("+stops.join(",")+")":"#292d35";}
 }
 function renderStaff(d){
