@@ -18,11 +18,18 @@ async function bootstrap(){const b=await api("/api/pos?action=bootstrap");S.serv
 async function ordersLoad(){const b=await api("/api/pos?action=orders&limit=200");S.orders=(b.orders||[]).map(legacyOrder);orders=S.orders;}
 function main(){text("menuSessionTitle",S.employee?(S.session?"Cashier session open · ":"Signed in · ")+S.employee.firstName+" "+S.employee.lastName:"No cashier signed in");text("menuSessionDetail",S.session?"Session opened "+new Date(S.session.started_at).toLocaleString():"Sign in to open a cashier session.");text("orderCashier",S.session?"Session open · "+(S.employee?.firstName||""):"No open cashier session");}
 function view(id){document.querySelectorAll(".view").forEach(v=>v.classList.toggle("active",v.id===id));}
+function showPlaceholder(title,description){
+ text("placeholderTitle",title);text("placeholderDescription",description);
+ text("placeholderMessage",description);
+ view("panel-placeholder");
+ const back=$("placeholderBack");if(back)back.onclick=()=>{view("main");main();};
+}
 async function show(id){
  if(id==="login"){view("login");return;}
- if(id==="main"){view("main");main();return;}
- if(!S.employee){view("login");text("loginError","Sign in first.");return;}
- const area={order:"orders",recall:"orders",settlement:"orders",reports:"reports",cashout:"cashier",backoffice:"backoffice",exit:"cashier"}[id];
+ if(id==="main"){view("main");main();updateMenuLocks();return;}
+ if(id==="panel-placeholder"){view(id);return;}
+ if(!S.employee){view("main");openPanelPin(id);return;}
+ const area={order:"orders",recall:"orders",settlement:"orders",reports:"reports",cashout:"cashier",backoffice:"backoffice",exit:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"orders",timecard:"cashier",cashierin:"cashier"}[id];
  if(area&&!can(area)){alert("Your account does not have access to "+id.toUpperCase()+".");return;}
  try{
   if(["order","recall","settlement","reports","cashout","backoffice"].includes(id))await bootstrap();
@@ -32,13 +39,19 @@ async function show(id){
    sessionOpen=true;openedAt=new Date(S.session.started_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});openedDate=new Date(S.session.started_at).toLocaleDateString();
   }
   if(["recall","settlement","reports","cashout"].includes(id))await ordersLoad();
+  if(["cashdrawer","refund","payout","giftcard","customers","timecard","exit"].includes(id)){
+   const labels={cashdrawer:"Open Cash Drawer",refund:"Refund",payout:"Pay Out",giftcard:"Gift Cards",customers:"Customers",timecard:"Time Card",exit:"Exit"};
+   const descriptions={cashdrawer:"Cash drawer control is not connected to a physical drawer device yet.",refund:"Refund workflow is not yet available in this build.",payout:"Pay Out workflow is not yet available in this build.",giftcard:"Gift card management screen is not yet available in this build.",customers:"Customer management screen is not yet available in this build.",timecard:"Time card management screen is not yet available in this build.",exit:"Genesis runs in your browser. Close this browser tab to exit the application."};
+   showPlaceholder(labels[id],descriptions[id]);updateMenuLocks();return;
+  }
   view(id);
   if(id==="order"){catalog();renderLines();}
   if(id==="recall")renderRecall();
   if(id==="reports")await reports();
   if(id==="cashout")await cashout();
   if(id==="backoffice")await backoffice();
- }catch(e){alert(e.message);}
+  updateMenuLocks();
+ }catch(e){alert(e.message);updateMenuLocks();}
 }
 async function login(){
  text("loginError","");
@@ -231,51 +244,68 @@ function bind(){
 let pendingPanel=null;
 function updateMenuLocks(){
  const signed=!!S.session;
- [$("refundTile"),$("payoutTile")].forEach(x=>{if(x)x.disabled=!signed;});
+ ["refundTile","payoutTile"].forEach(id=>{const el=$(id);if(el)el.disabled=!signed;});
 }
 function openPanelPin(panel){
  pendingPanel=panel;
- const titles={order:"Menu / Dine In",recall:"Recall / Settle",cashdrawer:"Open Cash Drawer",refund:"Refund",payout:"Pay Out",giftcard:"Gift Card",customers:"Customers",cashierin:"Cashier In",timecard:"Time Card",reports:"Reports",backoffice:"Back Office",exit:"Exit"};
+ const titles={order:"Menu",recall:"Recall / Settle",cashdrawer:"Open Cash Drawer",refund:"Refund",payout:"Pay Out",giftcard:"Gift Card",customers:"Customers",cashierin:"Cashier In",timecard:"Time Card",reports:"Reports",backoffice:"Back Office",exit:"Exit"};
  text("pinPanelTitle",titles[panel]||"Staff Authentication");
  text("pinPanelDescription","Enter your assigned 4-digit PIN to open "+(titles[panel]||"this panel")+".");
- text("panelPinError","");$("panelPinInput").value="";$("panelPinModal").classList.add("open");setTimeout(()=>$ ("panelPinInput").focus(),40);
+ text("panelPinError","");
+ $("panelPinInput").value="";
+ $("panelPinModal").classList.add("open");
+ setTimeout(()=>$("panelPinInput").focus(),40);
 }
 async function confirmPanelAccess(){
  const pin=$("panelPinInput").value;
- if(!/^\\d{4}$/.test(pin)){text("panelPinError","Enter exactly four digits.");return;}
+ if(!/^\d{4}$/.test(pin)){text("panelPinError","Enter exactly four digits.");return;}
+ const panel=pendingPanel;
  try{
   await api("/api/auth",{action:"logout"});
   const a=await api("/api/auth",{action:"login",pin});
   S.employee=a.employee;staff=a.employee.firstName+" "+a.employee.lastName;
   S.access=(await api("/api/access")).permissions||{};
-  const panel=pendingPanel;
-  const area={order:"orders",recall:"orders",reports:"reports",cashout:"cashier",backoffice:"backoffice",exit:"cashier",cashierin:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"orders",timecard:"cashier"}[panel];
+  const area={order:"orders",recall:"orders",reports:"reports",cashierin:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"orders",timecard:"cashier",backoffice:"backoffice",exit:"cashier"}[panel];
   if(area&&!can(area))throw Error("This PIN is valid, but this account is not authorized for that panel.");
-  $("panelPinModal").classList.remove("open");$("panelPinInput").value="";top();
-  if(["cashdrawer","refund","payout","giftcard","customers","timecard"].includes(panel)){
-    const message={cashdrawer:"Cash drawer hardware is not connected yet.",refund:"Refund processing is not yet integrated.",payout:"Pay Out processing is not yet integrated.",giftcard:"Gift Card management is not yet integrated.",customers:"Customer management is not yet integrated." ,timecard:"Time Card management is not yet integrated."}[panel];
-    if(panel==="timecard")await show("backoffice");else{alert(message);view("main");}
-    return;
-  }
-  await show(panel==="cashierin"?"order":panel);
+  $("panelPinModal").classList.remove("open");$("panelPinInput").value="";
+  top();
+  if(panel==="cashierin"||panel==="order")await show("order");
+  else if(panel==="recall")await show("recall");
+  else if(panel==="reports")await show("reports");
+  else if(panel==="backoffice")await show("backoffice");
+  else if(panel==="exit")await show("exit");
+  else await show(panel);
   updateMenuLocks();
- }catch(e){text("panelPinError",e.message);S.employee=null;S.access={};staff=null;top();try{await api("/api/auth",{action:"logout"});}catch{}}
+ }catch(e){
+  text("panelPinError",e.message);
+  S.employee=null;S.access={};staff=null;top();
+  try{await api("/api/auth",{action:"logout"});}catch{}
+  updateMenuLocks();
+ }
 }
 function bindPanelPin(){
  $("confirmPanelPin").onclick=confirmPanelAccess;
  $("cancelPanelPin").onclick=()=>{$("panelPinModal").classList.remove("open");pendingPanel=null;};
- $("panelPinInput").addEventListener("input",()=>{$("panelPinInput").value=$("panelPinInput").value.replace(/\\D/g,"").slice(0,4);});
+ $("panelPinInput").addEventListener("input",()=>{$("panelPinInput").value=$("panelPinInput").value.replace(/\D/g,"").slice(0,4);});
  $("panelPinInput").addEventListener("keydown",e=>{if(e.key==="Enter")confirmPanelAccess();if(e.key==="Escape")$("cancelPanelPin").click();});
- $("panelPinPad").querySelectorAll("[data-pin-key]").forEach(b=>b.onclick=()=>{const key=b.dataset.pinKey,input=$("panelPinInput");if(key==="clear")input.value="";else if(key==="back")input.value=input.value.slice(0,-1);else if(input.value.length<4)input.value+=key;input.focus();});
- document.querySelectorAll("[data-panel]").forEach(b=>b.addEventListener("click",()=>{if(!b.disabled)openPanelPin(b.dataset.panel);}));
+ $("panelPinPad").querySelectorAll("[data-pin-key]").forEach(b=>b.onclick=()=>{
+  const key=b.dataset.pinKey,input=$("panelPinInput");
+  if(key==="clear")input.value="";else if(key==="back")input.value=input.value.slice(0,-1);else if(input.value.length<4)input.value+=key;
+  input.focus();
+ });
+ document.querySelectorAll("#main [data-panel]").forEach(b=>{
+  b.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();if(!b.disabled)openPanelPin(b.dataset.panel);});
+ });
  $("infoSettings").onclick=()=>openPanelPin("backoffice");
+ $("placeholderBack").onclick=()=>{view("main");main();};
 }
 async function start(){
  bind();bindPanelPin();top();view("main");updateMenuLocks();
  try{await api("/api/auth",{action:"logout"});}catch{}
- try{await api("/api/health");text("menuSessionTitle","Genesis is ready");text("menuSessionDetail","Select a panel. Your 4-digit PIN will be requested for that panel only.");}
- catch(e){text("menuSessionTitle","Database unavailable");text("menuSessionDetail",e.message);}
- const device=navigator.userAgentData?.platform||navigator.platform||"Browser Workstation";text("deviceName",String(device).slice(0,32));
+ try{await api("/api/health");}
+ catch(e){text("trialStatus","SERVER CONNECTION UNAVAILABLE");}
+ const device=navigator.userAgentData?.platform||navigator.platform||"Browser workstation";
+ text("deviceName",String(device).slice(0,32));
 }
 window.show=show;window.renderMain=main;window.renderLines=renderLines;window.renderRecall=recall;window.renderReports=reports;window.renderOut=cashout;window.renderBarbers=backoffice;window.openSettlement=openSettle;
 start();
