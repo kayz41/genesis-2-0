@@ -60,7 +60,7 @@ module.exports = async function handler(req, res) {
     const from = iso(p.start), to = iso(p.end), prevFrom = iso(p.previousStart), prevTo = iso(p.previousEnd);
 
     const [summaryRows, previousRows, salesRows, services, staff, payments, sessionRows, lastOrderRows,
-      voidRows, activity, alerts] = await Promise.all([
+      voidRows, activity, alerts, recentOrders] = await Promise.all([
       sql`SELECT COALESCE(sum(o.total_ugx),0)::bigint AS gross_sales,
           count(*)::int AS order_count,
           CASE WHEN count(*)=0 THEN 0 ELSE round(sum(o.total_ugx)::numeric/count(*)) END::bigint AS average_order_value
@@ -105,7 +105,14 @@ module.exports = async function handler(req, res) {
         FROM audit_events WHERE created_at >= ${from}::timestamptz AND created_at < ${to}::timestamptz
           AND (action ILIKE '%VOID%' OR action ILIKE '%REFUND%' OR action ILIKE '%DISCOUNT%'
             OR action ILIKE '%CASH_DRAWER%' OR action ILIKE '%DRAWER%')
-        ORDER BY created_at DESC LIMIT 30`
+        ORDER BY created_at DESC LIMIT 30`,
+      sql`SELECT o.order_number, o.occurred_at, o.cashier_name_snapshot, o.payment_summary,
+          o.total_ugx, o.amount_paid_ugx, o.status,
+          COALESCE(string_agg(DISTINCT i.service_name_snapshot, ', '), '') AS services,
+          COALESCE(string_agg(DISTINCT i.stylist_name_snapshot, ', '), 'Unassigned') AS staff
+        FROM orders o LEFT JOIN order_items i ON i.order_id=o.id
+        WHERE o.occurred_at >= ${from}::timestamptz AND o.occurred_at < ${to}::timestamptz
+        GROUP BY o.id ORDER BY o.occurred_at DESC LIMIT 100`
     ]);
 
     const summary = summaryRows[0] || { gross_sales: 0, order_count: 0, average_order_value: 0 };
@@ -129,7 +136,7 @@ module.exports = async function handler(req, res) {
         averageOrderValue: num(summary.average_order_value), previousGrossSales: previousTotal,
         previousOrderCount: num(previous.order_count), changePercent: pct,
         cashierSession: sessionRows[0] || null },
-      sales: salesRows, services, staff, payments, activity, alerts, operations: ops,
+      sales: salesRows, services, staff, payments, activity, alerts, recentOrders, operations: ops,
       exportOrders: null
     };
     if (req.query.export === "csv") {
