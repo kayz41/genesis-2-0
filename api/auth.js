@@ -12,17 +12,17 @@ module.exports = async function handler(req, res) {
     const action = req.method === "GET" ? "me" : req.body?.action;
     if (action === "login" && req.method === "POST") {
       const { pin } = req.body || {};
-      if (typeof pin !== "string" || !/^[0-9]{1,32}$/.test(pin)) return jsonError(res, 400, "Enter your PIN");
+      if (typeof pin !== "string" || !/^[0-9]{4}$/.test(pin)) return jsonError(res, 400, "Enter your PIN");
       let rows = await sql`SELECT id, first_name, last_name, role, is_owner, active, pin_hash FROM employees WHERE pin_fingerprint = ${pinFingerprint(pin)} LIMIT 1`;
       let employee = rows[0];
-      // First use: create the administrator account with the requested default PIN 1.
+      // First use: create the administrator account with the temporary four-digit PIN 0001.
       if (!employee) {
         const count = await sql`SELECT count(*)::int AS total FROM employees`;
-        if (count[0].total === 0 && pin === "1") {
-          const hash = await hashPin("1");
+        if (count[0].total === 0 && pin === "0001") {
+          const hash = await hashPin("0001");
           const created = await sql`INSERT INTO employees
             (first_name,last_name,email,role,is_owner,pin_hash,pin_fingerprint,active,permissions)
-            VALUES ('Salon','Administrator',NULL,'admin',true,${hash},${pinFingerprint("1")},true,'{"*":true}'::jsonb)
+            VALUES ('Salon','Administrator',NULL,'admin',true,${hash},${pinFingerprint("0001")},true,'{"*":true}'::jsonb)
             ON CONFLICT DO NOTHING
             RETURNING id,first_name,last_name,role,is_owner,active,pin_hash`;
           employee = created[0];
