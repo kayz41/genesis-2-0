@@ -2,9 +2,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { validPin, effectivePermissions, ACCESS_AREAS, getDatabaseUrl, cookieHeader } = require("../api/_lib/security");
 
-test("PIN validation accepts 4–12 numeric digits only", () => {
-  for (const pin of ["1234", "0000", "123456789012"]) assert.equal(validPin(pin), true);
-  for (const pin of ["123", "1234567890123", "12a4", "", 1234, null]) assert.equal(validPin(pin), false);
+test("PIN validation accepts one to four numeric digits only", () => {
+  for (const pin of ["1", "12", "123", "1234", "0000"]) assert.equal(validPin(pin), true);
+  for (const pin of ["12345", "12a4", "", 1234, null]) assert.equal(validPin(pin), false);
 });
 
 test("owner and admin receive Back Office access", () => {
