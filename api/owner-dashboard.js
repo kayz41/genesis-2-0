@@ -7,28 +7,46 @@ function parseDate(value) {
   const d = new Date(value + "T00:00:00.000Z");
   return Number.isNaN(d.getTime()) ? null : d;
 }
-function periodFor(query) {
-  const now = new Date();
+function localParts(date, timezone) {
+  const values = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(date).map(x => [x.type, x.value]));
+  return { year: Number(values.year), month: Number(values.month), day: Number(values.day) };
+}
+function zonedMidnight(year, month, day, timezone) {
+  const target = Date.UTC(year, month - 1, day);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+  }).formatToParts(new Date(target)).map(x => [x.type, x.value]));
+  const localAsUtc = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day),
+    Number(parts.hour), Number(parts.minute), Number(parts.second));
+  return new Date(target - (localAsUtc - target));
+}
+function periodFor(query, timezone) {
+  const now = new Date(), local = localParts(now, timezone);
+  const today = zonedMidnight(local.year, local.month, local.day, timezone);
+  const tomorrow = new Date(today.getTime() + DAY);
   const type = String(query.period || "week");
-  if (type === "today") {
-    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    return { type, start, end: new Date(start.getTime() + DAY), previousStart: new Date(start.getTime() - DAY), previousEnd: start };
-  }
+  if (type === "today") return { type, start: today, end: tomorrow, previousStart: new Date(today.getTime() - DAY), previousEnd: today };
   if (type === "month") {
-    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-    const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-    const previousStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-    return { type, start, end, previousStart, previousEnd: start };
+    const start = zonedMidnight(local.year, local.month, 1, timezone);
+    const previousStart = zonedMidnight(local.year, local.month - 1, 1, timezone);
+    return { type, start, end: tomorrow, previousStart,
+      previousEnd: new Date(previousStart.getTime() + tomorrow.getTime() - start.getTime()) };
   }
   if (type === "custom") {
-    const start = parseDate(query.start), endDate = parseDate(query.end);
-    if (!start || !endDate || endDate < start) throw new Error("Choose a valid custom date range");
-    const end = new Date(endDate.getTime() + DAY), length = end.getTime() - start.getTime();
+    const startDate = parseDate(query.start), endDate = parseDate(query.end);
+    if (!startDate || !endDate || endDate < startDate) throw new Error("Choose a valid custom date range");
+    const startParts = { year: startDate.getUTCFullYear(), month: startDate.getUTCMonth() + 1, day: startDate.getUTCDate() };
+    const endParts = { year: endDate.getUTCFullYear(), month: endDate.getUTCMonth() + 1, day: endDate.getUTCDate() };
+    const start = zonedMidnight(startParts.year, startParts.month, startParts.day, timezone);
+    const end = new Date(zonedMidnight(endParts.year, endParts.month, endParts.day, timezone).getTime() + DAY);
+    const length = end.getTime() - start.getTime();
     return { type, start, end, previousStart: new Date(start.getTime() - length), previousEnd: start };
   }
-  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
-  const start = new Date(end.getTime() - 7 * DAY);
-  return { type: "week", start, end, previousStart: new Date(start.getTime() - 7 * DAY), previousEnd: start };
+  const start = new Date(today.getTime() - 6 * DAY);
+  return { type: "week", start, end: tomorrow, previousStart: new Date(start.getTime() - 7 * DAY), previousEnd: start };
 }
 const iso = d => d.toISOString();
 const num = v => Number(v || 0);
@@ -48,7 +66,6 @@ module.exports = async function handler(req, res) {
     if (!(employee.is_owner || employee.role === "admin" || (employee.role === "manager" && permissions.reports === true)))
       return jsonError(res, 403, "Owner dashboard access required");
 
-    const p = periodFor(req.query || {});
     const [storeRows, settingsRows] = await Promise.all([
       sql`SELECT salon_name, timezone, currency FROM salon_settings WHERE singleton = true LIMIT 1`,
       sql`SELECT settings FROM system_settings WHERE singleton = true LIMIT 1`
@@ -57,6 +74,7 @@ module.exports = async function handler(req, res) {
     const system = settingsRows[0]?.settings || {};
     const currency = String(store.currency || "UGX");
     const timezone = String(store.timezone || "Africa/Kampala");
+    const p = periodFor(req.query || {}, timezone);
     const from = iso(p.start), to = iso(p.end), prevFrom = iso(p.previousStart), prevTo = iso(p.previousEnd);
 
     const [summaryRows, previousRows, salesRows, services, staff, payments, sessionRows, lastOrderRows,
