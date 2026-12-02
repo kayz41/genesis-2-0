@@ -86,6 +86,6 @@ async function requirePermission(req, sql, area) {
   return { employee, allowed: permissions[area] === true };
 }
 
-function validPin(pin) { return typeof pin === "string" && /^[0-9]{1,32}$/.test(pin); }
+function validPin(pin) { return typeof pin === "string" && /^[0-9]{4}$/.test(pin); }
 function jsonError(res, status, error) { return res.status(status).json({ ok: false, error }); }
 module.exports = { getDatabaseUrl, getSql, requiredSecret, pinFingerprint, hashPin, verifyPin, readCookie, cookieHeader, tokenHash, createSession, requireEmployee, requirePermission, effectivePermissions, ACCESS_AREAS, validPin, jsonError, SESSION_COOKIE };
