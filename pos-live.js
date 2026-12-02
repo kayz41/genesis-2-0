@@ -44,14 +44,17 @@ async function login(){
  text("loginError","");
  try{
   const pin=$("staffPin")?.value||"";
-  if(!/^\\d{1,32}$/.test(pin))throw Error("Enter your PIN.");
+  if(!/^[0-9]{1,32}$/.test(pin))throw Error("Enter your PIN.");
   const a=await api("/api/auth",{action:"login",pin});S.employee=a.employee;staff=a.employee.firstName+" "+a.employee.lastName;
   S.access=(await api("/api/access")).permissions||{};
-  await bootstrap();
-  if(S.session&&S.session.employee_id!==S.employee.id&&!can("backoffice")){await api("/api/auth",{action:"logout"});S.employee=null;throw Error("Another cashier session is open. Ask an administrator to close it.");}
-  if(!S.session&&!can("backoffice"))S.session=(await api("/api/pos",{action:"open-cashier"})).session;
+  if(can("orders")){
+   await bootstrap();
+   if(S.session&&S.session.employee_id!==S.employee.id&&!can("backoffice")){await api("/api/auth",{action:"logout"});S.employee=null;throw Error("Another cashier session is open. Ask an administrator to close it.");}
+   if(!S.session&&can("cashier")&&!can("backoffice"))S.session=(await api("/api/pos",{action:"open-cashier"})).session;
+   await ordersLoad();
+  }
   sessionOpen=!!S.session;openedAt=S.session?new Date(S.session.started_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"";openedDate=S.session?new Date(S.session.started_at).toLocaleDateString():"";
-  $("staffPin").value="";top();await ordersLoad();main();await show("main");
+  $("staffPin").value="";top();main();await show("main");
  }catch(e){S.employee=null;staff=null;top();text("loginError",e.message);}
 }
 async function logout(){
@@ -228,7 +231,12 @@ function bind(){
 async function start(){
  bind();top();view("main");
  try{await api("/api/health");}catch(e){text("menuSessionDetail","Database unavailable: "+e.message);return;}
- try{const me=await api("/api/auth");S.employee=me.employee;staff=me.employee.firstName+" "+me.employee.lastName;S.access=(await api("/api/access")).permissions||{};if(!can("orders"))throw Error("Your account has no Reception POS access.");await bootstrap();await ordersLoad();top();await show("main");}catch{}
+ try{
+  const me=await api("/api/auth");S.employee=me.employee;staff=me.employee.firstName+" "+me.employee.lastName;
+  S.access=(await api("/api/access")).permissions||{};
+  if(can("orders")){await bootstrap();await ordersLoad();}
+  top();main();await show("main");
+ }catch{}
 }
 window.show=show;window.renderMain=main;window.renderLines=renderLines;window.renderRecall=recall;window.renderReports=reports;window.renderOut=cashout;window.renderBarbers=backoffice;window.openSettlement=openSettle;
 start();
