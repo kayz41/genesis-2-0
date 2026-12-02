@@ -44,7 +44,7 @@ async function login(){
  text("loginError","");
  try{
   const pin=$("staffPin")?.value||"";
-  if(!/^[0-9]{1,32}$/.test(pin))throw Error("Enter your PIN.");
+  if(!/^[0-9]{4}$/.test(pin))throw Error("Enter your 4-digit PIN.");
   const a=await api("/api/auth",{action:"login",pin});S.employee=a.employee;staff=a.employee.firstName+" "+a.employee.lastName;
   S.access=(await api("/api/access")).permissions||{};
   if(can("orders")){
@@ -193,17 +193,17 @@ async function employeesRender(){
  let h=$("employeeManagement");if(!h){h=document.createElement("div");h.id="employeeManagement";h.className="card";$("backoffice").appendChild(h);}
  const b=await api("/api/owner");S.employees=b.employees||[];const areas=b.areas||["backoffice","reports","cashier","orders","services","stylists","employees","settings","audit","void"];
  const labels={backoffice:"Back Office",reports:"Reports",cashier:"Cashier sessions",orders:"Orders & recall",services:"Service catalogue",stylists:"Stylists",employees:"Staff accounts",settings:"Salon & workstation settings",audit:"Audit history",void:"Void orders"};
- h.innerHTML='<h2>Administrator account & staff access</h2><p class="muted">Manage accounts, PINs, roles and every function permission here. PINs are securely hashed and never displayed.</p><div class="card"><h3>My administrator PIN</h3><div class="row"><input id="myAdminPin" type="password" inputmode="numeric" maxlength="32" placeholder="New PIN · 1–32 digits"><button class="btn gold" id="saveMyAdminPin">CHANGE MY PIN</button></div></div><h3>Create staff account</h3><div class="grid three"><div class="field"><label>First name</label><input id="newStaffFirst" maxlength="80"></div><div class="field"><label>Last name</label><input id="newStaffLast" maxlength="80"></div><div class="field"><label>Role</label><select id="newStaffRole"><option value="cashier">Staff / Cashier</option><option value="admin">Administrator · all functions</option></select></div></div><div class="field"><label>PIN (1–32 digits)</label><input id="newStaffPin" type="password" maxlength="32" inputmode="numeric"></div><div class="field"><label>Function permissions for Staff / Cashier role</label><div class="grid two">'+areas.map(a=>'<label><input type="checkbox" id="newperm-'+a+'" '+(["orders","cashier"].includes(a)?"checked":"")+'> '+esc(labels[a]||a)+'</label>').join("")+'</div></div><button class="btn gold" id="createStaff">CREATE STAFF ACCOUNT</button><h3 style="margin-top:24px">Existing accounts</h3><div id="staffRows">'+S.employees.map(e=>'<div class="card" data-employee-card="'+esc(e.id)+'"><div class="row" style="justify-content:space-between"><b>'+esc(e.first_name+" "+e.last_name)+(e.is_owner?" · PRIMARY OWNER":"")+'</b><span class="status">'+esc(e.role)+' · '+(e.active?"ACTIVE":"INACTIVE")+'</span></div><small class="muted">'+(e.has_pin?"PIN assigned":"No PIN assigned")+'</small>'+(e.id!==S.employee.id&&(!e.is_owner||S.employee.isOwner)?'<div class="grid two" style="margin-top:10px"><div class="field"><label>Role</label><select data-role="'+esc(e.id)+'"><option value="cashier" '+(e.role==="cashier"?"selected":"")+'>Staff / Cashier</option><option value="admin" '+(e.role==="admin"?"selected":"")+'>Administrator</option></select></div><button class="btn" data-active="'+esc(e.id)+'">'+(e.active?"DEACTIVATE":"REACTIVATE")+'</button></div><div class="row"><button class="btn" data-pin="'+esc(e.id)+'">ASSIGN / RESET PIN</button><button class="btn red" data-revoke="'+esc(e.id)+'">REVOKE PIN</button></div><div class="field"><label>Function permissions · apply to Staff / Cashier role</label><div class="grid two">'+areas.map(a=>'<label><input type="checkbox" data-perm-id="'+esc(e.id)+'" data-permission="'+a+'" '+(e.permissions?.[a]===true?"checked":"")+(e.role==="admin"?" disabled":"")+'> '+esc(labels[a]||a)+'</label>').join("")+'</div><button class="btn" data-save-perms="'+esc(e.id)+'">SAVE FUNCTION ACCESS</button></div>':'<p class="muted">Signed-in administrator account. Change your PIN above.</p>')+'</div>').join("")+'</div>';
+ h.innerHTML='<h2>Administrator account & staff access</h2><p class="muted">Manage accounts, PINs, roles and every function permission here. PINs are securely hashed and never displayed.</p><div class="card"><h3>My administrator PIN</h3><div class="row"><input id="myAdminPin" type="password" inputmode="numeric" maxlength="4" placeholder="New 4-digit PIN"><button class="btn gold" id="saveMyAdminPin">CHANGE MY PIN</button></div></div><h3>Create staff account</h3><div class="grid three"><div class="field"><label>First name</label><input id="newStaffFirst" maxlength="80"></div><div class="field"><label>Last name</label><input id="newStaffLast" maxlength="80"></div><div class="field"><label>Role</label><select id="newStaffRole"><option value="cashier">Staff / Cashier</option><option value="admin">Administrator · all functions</option></select></div></div><div class="field"><label>PIN (exactly 4 digits)</label><input id="newStaffPin" type="password" maxlength="32" inputmode="numeric"></div><div class="field"><label>Function permissions for Staff / Cashier role</label><div class="grid two">'+areas.map(a=>'<label><input type="checkbox" id="newperm-'+a+'" '+(["orders","cashier"].includes(a)?"checked":"")+'> '+esc(labels[a]||a)+'</label>').join("")+'</div></div><button class="btn gold" id="createStaff">CREATE STAFF ACCOUNT</button><h3 style="margin-top:24px">Existing accounts</h3><div id="staffRows">'+S.employees.map(e=>'<div class="card" data-employee-card="'+esc(e.id)+'"><div class="row" style="justify-content:space-between"><b>'+esc(e.first_name+" "+e.last_name)+(e.is_owner?" · PRIMARY OWNER":"")+'</b><span class="status">'+esc(e.role)+' · '+(e.active?"ACTIVE":"INACTIVE")+'</span></div><small class="muted">'+(e.has_pin?"PIN assigned":"No PIN assigned")+'</small>'+(e.id!==S.employee.id&&(!e.is_owner||S.employee.isOwner)?'<div class="grid two" style="margin-top:10px"><div class="field"><label>Role</label><select data-role="'+esc(e.id)+'"><option value="cashier" '+(e.role==="cashier"?"selected":"")+'>Staff / Cashier</option><option value="admin" '+(e.role==="admin"?"selected":"")+'>Administrator</option></select></div><button class="btn" data-active="'+esc(e.id)+'">'+(e.active?"DEACTIVATE":"REACTIVATE")+'</button></div><div class="row"><button class="btn" data-pin="'+esc(e.id)+'">ASSIGN / RESET PIN</button><button class="btn red" data-revoke="'+esc(e.id)+'">REVOKE PIN</button></div><div class="field"><label>Function permissions · apply to Staff / Cashier role</label><div class="grid two">'+areas.map(a=>'<label><input type="checkbox" data-perm-id="'+esc(e.id)+'" data-permission="'+a+'" '+(e.permissions?.[a]===true?"checked":"")+(e.role==="admin"?" disabled":"")+'> '+esc(labels[a]||a)+'</label>').join("")+'</div><button class="btn" data-save-perms="'+esc(e.id)+'">SAVE FUNCTION ACCESS</button></div>':'<p class="muted">Signed-in administrator account. Change your PIN above.</p>')+'</div>').join("")+'</div>';
  $("saveMyAdminPin").onclick=async()=>{const pin=$("myAdminPin").value;if(!/^\d{1,32}$/.test(pin)){alert("Enter 1–32 digits.");return;}try{await api("/api/owner",{action:"set-my-pin",pin});$("myAdminPin").value="";alert("Administrator PIN changed.");}catch(e){alert(e.message);}};
  $("createStaff").onclick=async()=>{try{const first=$("newStaffFirst").value.trim(),last=$("newStaffLast").value.trim(),role=$("newStaffRole").value,pin=$("newStaffPin").value;if(!first||!last||!/^\d{1,32}$/.test(pin))throw Error("Enter names and a PIN of 1–32 digits.");const permissions={};areas.forEach(a=>permissions[a]=!!$("newperm-"+a)?.checked);await api("/api/owner",{action:"create-employee",firstName:first,lastName:last,role,pin,permissions});await employeesRender();alert("Staff account created.");}catch(e){alert(e.message);}};
  h.querySelectorAll("[data-role]").forEach(x=>x.onchange=async()=>{try{await api("/api/owner",{action:"update-employee",employeeId:x.dataset.role,role:x.value});await employeesRender();}catch(e){alert(e.message);}});
  h.querySelectorAll("[data-save-perms]").forEach(x=>x.onclick=async()=>{const card=x.closest("[data-employee-card]"),permissions={};card.querySelectorAll("[data-perm-id]").forEach(k=>permissions[k.dataset.permission]=k.checked);try{await api("/api/owner",{action:"update-employee",employeeId:x.dataset.savePerms,permissions});await employeesRender();alert("Function permissions saved.");}catch(e){alert(e.message);}});
  h.querySelectorAll("[data-active]").forEach(x=>x.onclick=async()=>{const employee=S.employees.find(y=>y.id===x.dataset.active);if(!confirm((employee.active?"Deactivate ":"Reactivate ")+employee.first_name+" "+employee.last_name+"?"))return;try{await api("/api/owner",{action:"update-employee",employeeId:employee.id,active:!employee.active});await employeesRender();}catch(e){alert(e.message);}});
- h.querySelectorAll("[data-pin]").forEach(x=>x.onclick=async()=>{const pin=prompt("Enter the new PIN (1–32 digits).");if(pin===null)return;if(!/^\d{1,32}$/.test(pin)){alert("PIN must contain 1–32 digits.");return;}try{await api("/api/owner",{action:"set-pin",employeeId:x.dataset.pin,pin});await employeesRender();alert("PIN assigned.");}catch(e){alert(e.message);}});
+ h.querySelectorAll("[data-pin]").forEach(x=>x.onclick=async()=>{const pin=prompt("Enter the new 4-digit PIN.");if(pin===null)return;if(!/^\d{1,32}$/.test(pin)){alert("PIN must contain exactly 4 digits.");return;}try{await api("/api/owner",{action:"set-pin",employeeId:x.dataset.pin,pin});await employeesRender();alert("PIN assigned.");}catch(e){alert(e.message);}});
  h.querySelectorAll("[data-revoke]").forEach(x=>x.onclick=async()=>{if(!confirm("Revoke this PIN and end all active sessions?"))return;try{await api("/api/owner",{action:"revoke-pin",employeeId:x.dataset.revoke});await employeesRender();alert("PIN revoked.");}catch(e){alert(e.message);}});
 }
 function bind(){
- $("signIn").onclick=login;$("staffPin").maxLength=32;$("employee")?.closest(".field")?.classList.add("hide");
+ $("signIn").onclick=login;$("staffPin").maxLength=4;$("employee")?.closest(".field")?.classList.add("hide");
  $("staffPin").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.stopImmediatePropagation();login();}},true);
  $("saveNew").onclick=saveOrder;$("addMen").onclick=()=>{};$("addChild").onclick=()=>{};
  $("openBackOffice").onclick=()=>S.employee?show("backoffice"):show("login");
@@ -228,15 +228,54 @@ function bind(){
  $("addBarber").onclick=async()=>{const name=$("barberName").value.trim();if(!name)return;try{await api("/api/pos",{action:"manage-stylist",name,active:true});$("barberName").value="";await bootstrap();stylistsRender();}catch(e){alert(e.message);}};
  document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>show(b.dataset.view));
 }
-async function start(){
- bind();top();view("main");
- try{await api("/api/health");}catch(e){text("menuSessionDetail","Database unavailable: "+e.message);return;}
+let pendingPanel=null;
+function updateMenuLocks(){
+ const signed=!!S.session;
+ [$("refundTile"),$("payoutTile")].forEach(x=>{if(x)x.disabled=!signed;});
+}
+function openPanelPin(panel){
+ pendingPanel=panel;
+ const titles={order:"Menu / Dine In",recall:"Recall / Settle",cashdrawer:"Open Cash Drawer",refund:"Refund",payout:"Pay Out",giftcard:"Gift Card",customers:"Customers",cashierin:"Cashier In",timecard:"Time Card",reports:"Reports",backoffice:"Back Office",exit:"Exit"};
+ text("pinPanelTitle",titles[panel]||"Staff Authentication");
+ text("pinPanelDescription","Enter your assigned 4-digit PIN to open "+(titles[panel]||"this panel")+".");
+ text("panelPinError","");$("panelPinInput").value="";$("panelPinModal").classList.add("open");setTimeout(()=>$ ("panelPinInput").focus(),40);
+}
+async function confirmPanelAccess(){
+ const pin=$("panelPinInput").value;
+ if(!/^\\d{4}$/.test(pin)){text("panelPinError","Enter exactly four digits.");return;}
  try{
-  const me=await api("/api/auth");S.employee=me.employee;staff=me.employee.firstName+" "+me.employee.lastName;
+  await api("/api/auth",{action:"logout"});
+  const a=await api("/api/auth",{action:"login",pin});
+  S.employee=a.employee;staff=a.employee.firstName+" "+a.employee.lastName;
   S.access=(await api("/api/access")).permissions||{};
-  if(can("orders")){await bootstrap();await ordersLoad();}
-  top();main();await show("main");
- }catch{}
+  const panel=pendingPanel;
+  const area={order:"orders",recall:"orders",reports:"reports",cashout:"cashier",backoffice:"backoffice",exit:"cashier",cashierin:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"orders",timecard:"cashier"}[panel];
+  if(area&&!can(area))throw Error("This PIN is valid, but this account is not authorized for that panel.");
+  $("panelPinModal").classList.remove("open");$("panelPinInput").value="";top();
+  if(["cashdrawer","refund","payout","giftcard","customers","timecard"].includes(panel)){
+    const message={cashdrawer:"Cash drawer hardware is not connected yet.",refund:"Refund processing is not yet integrated.",payout:"Pay Out processing is not yet integrated.",giftcard:"Gift Card management is not yet integrated.",customers:"Customer management is not yet integrated." ,timecard:"Time Card management is not yet integrated."}[panel];
+    if(panel==="timecard")await show("backoffice");else{alert(message);view("main");}
+    return;
+  }
+  await show(panel==="cashierin"?"order":panel);
+  updateMenuLocks();
+ }catch(e){text("panelPinError",e.message);S.employee=null;S.access={};staff=null;top();try{await api("/api/auth",{action:"logout"});}catch{}}
+}
+function bindPanelPin(){
+ $("confirmPanelPin").onclick=confirmPanelAccess;
+ $("cancelPanelPin").onclick=()=>{$("panelPinModal").classList.remove("open");pendingPanel=null;};
+ $("panelPinInput").addEventListener("input",()=>{$("panelPinInput").value=$("panelPinInput").value.replace(/\\D/g,"").slice(0,4);});
+ $("panelPinInput").addEventListener("keydown",e=>{if(e.key==="Enter")confirmPanelAccess();if(e.key==="Escape")$("cancelPanelPin").click();});
+ $("panelPinPad").querySelectorAll("[data-pin-key]").forEach(b=>b.onclick=()=>{const key=b.dataset.pinKey,input=$("panelPinInput");if(key==="clear")input.value="";else if(key==="back")input.value=input.value.slice(0,-1);else if(input.value.length<4)input.value+=key;input.focus();});
+ document.querySelectorAll("[data-panel]").forEach(b=>b.addEventListener("click",()=>{if(!b.disabled)openPanelPin(b.dataset.panel);}));
+ $("infoSettings").onclick=()=>openPanelPin("backoffice");
+}
+async function start(){
+ bind();bindPanelPin();top();view("main");updateMenuLocks();
+ try{await api("/api/auth",{action:"logout"});}catch{}
+ try{await api("/api/health");text("menuSessionTitle","Genesis is ready");text("menuSessionDetail","Select a panel. Your 4-digit PIN will be requested for that panel only.");}
+ catch(e){text("menuSessionTitle","Database unavailable");text("menuSessionDetail",e.message);}
+ const device=navigator.userAgentData?.platform||navigator.platform||"Browser Workstation";text("deviceName",String(device).slice(0,32));
 }
 window.show=show;window.renderMain=main;window.renderLines=renderLines;window.renderRecall=recall;window.renderReports=reports;window.renderOut=cashout;window.renderBarbers=backoffice;window.openSettlement=openSettle;
 start();
