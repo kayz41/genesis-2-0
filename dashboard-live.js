@@ -95,7 +95,7 @@ function renderOperations(d){
   ["Cashier session",session?"Open · "+session.name:"Closed · No active session"],
   ["Last backup",o.lastBackup||"Not recorded"],
   ["Printer",o.printer||"Not configured"],
-  ["Voided today",String(o.failedOrVoidedToday||0)]
+  ["Failed / voided today",String(o.failedOrVoidedToday||0)+" voided · failed states not stored"]
  ];
  $("#operations").innerHTML=items.map((x,i)=>'<div class="event"><div class="eventico">'+(i===0&&o.database==="connected"?"✓":"·")+'</div><div><b>'+esc(x[0])+'</b><small>'+esc(x[1])+'</small></div></div>').join("");
 }
