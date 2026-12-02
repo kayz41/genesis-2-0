@@ -95,7 +95,7 @@ function renderOperations(d){
   ["Cashier session",session?"Open · "+session.name:"Closed · No active session"],
   ["Last backup",o.lastBackup||"Not recorded"],
   ["Printer",o.printer||"Not configured"],
-  ["Failed or voided today",String(o.failedOrVoidedToday||0)]
+  ["Voided today",String(o.failedOrVoidedToday||0)]
  ];
  $("#operations").innerHTML=items.map((x,i)=>'<div class="event"><div class="eventico">'+(i===0&&o.database==="connected"?"✓":"·")+'</div><div><b>'+esc(x[0])+'</b><small>'+esc(x[1])+'</small></div></div>').join("");
 }
@@ -119,7 +119,7 @@ async function start(){
  try{
   const me=await request("/api/auth");
   const access=await request("/api/access");
-  if(!(access.employee?.isOwner||access.employee?.role==="admin"||access.permissions?.reports)){location.replace("/pos.html");return;}
+  if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){location.replace("/pos.html");return;}
   const title=$(".heading h1");if(title)title.textContent="Owner dashboard";
   const crumb=$(".crumb");if(crumb)crumb.textContent="Salon de Styles / Management / "+(access.employee?.role||"Owner");
   const avatar=$(".avatar");if(avatar)avatar.textContent=(me.employee?.firstName||"O")[0].toUpperCase();
