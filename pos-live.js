@@ -60,6 +60,12 @@ async function login(){
   if(!/^[0-9]{1,4}$/.test(pin))throw Error("Enter your PIN (1 to 4 digits).");
   const a=await api("/api/auth",{action:"login",pin});S.employee=a.employee;staff=a.employee.firstName+" "+a.employee.lastName;
   S.access=(await api("/api/access")).permissions||{};
+  const next=new URLSearchParams(window.location.search).get("next");
+  if(next==="/"||next==="/index.html"){
+   const dashboardAllowed=!!S.employee.isOwner||S.employee.role==="admin"||(S.employee.role==="manager"&&!!S.access.reports);
+   if(!dashboardAllowed)throw Error("This account does not have Owner Dashboard access. Sign in with the owner account or ask the owner to grant Reports access.");
+   window.location.replace("/");return;
+  }
   if(can("orders")){
    await bootstrap();
    if(S.session&&S.session.employee_id!==S.employee.id&&!can("backoffice")){await api("/api/auth",{action:"logout"});S.employee=null;throw Error("Another cashier session is open. Ask an administrator to close it.");}
