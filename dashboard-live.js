@@ -7,7 +7,8 @@ const money=n=>(state.data?.currency||"UGX")+" "+Number(n||0).toLocaleString("en
 const dateText=v=>v?new Date(v).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not recorded";
 async function request(url){
  const r=await fetch(url,{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
- if(r.status===401||r.status===403){location.replace("/pos.html");throw Error("Access denied");}
+ if(r.status===401){location.replace("/pos.html?next=%2F");throw Error("Authentication required");}
+ if(r.status===403)throw Error("Your account is signed in but does not have Owner Dashboard permission.");
  const type=r.headers.get("content-type")||"";
  if(!r.ok)throw Error("Dashboard request failed ("+r.status+")");
  if(type.includes("text/csv"))return r.text();
@@ -119,7 +120,11 @@ async function start(){
  try{
   const me=await request("/api/auth");
   const access=await request("/api/access");
-  if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){location.replace("/pos.html");return;}
+  if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){
+   if(shell)shell.style.visibility="visible";
+   const h=$(".heading h1"),p=$(".heading p");if(h)h.textContent="Access restricted";if(p)p.textContent="Your account does not have permission to view Owner Dashboard. Sign in with the owner account or ask the owner to grant Reports access.";
+   setLive(false);return;
+  }
   const title=$(".heading h1");if(title)title.textContent="Owner dashboard";
   const crumb=$(".crumb");if(crumb)crumb.textContent="Salon de Styles / Management / "+(access.employee?.role||"Owner");
   const avatar=$(".avatar");if(avatar)avatar.textContent=(me.employee?.firstName||"O")[0].toUpperCase();
@@ -131,7 +136,7 @@ async function start(){
   $("#search").addEventListener("input",e=>{$$("#logs tr").forEach(r=>r.style.display=r.textContent.toLowerCase().includes(e.target.value.toLowerCase())?"":"none");});
   if(shell)shell.style.visibility="visible";
   await refresh();state.timer=setInterval(refresh,15000);
- }catch(e){if(e.message!=="Access denied")setLive(false);}
+ }catch(e){if(e.message==="Authentication required")return;if(shell)shell.style.visibility="visible";const h=$(".heading h1"),p=$(".heading p");if(h)h.textContent="Dashboard unavailable";if(p)p.textContent=e.message||"Unable to load dashboard. Please retry.";setLive(false);}
 }
 start();
 })();
