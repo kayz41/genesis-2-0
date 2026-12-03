@@ -183,7 +183,7 @@ function bindGeneral(){
  const form=$("storeProfileForm");
  if(form){
   const s=state.bootstrap?.settings||{};
-  ["salonName","address","city","region","phoneNumber"].forEach(k=>{if(form.elements[k])form.elements[k].value=s[k]||"";});
+  const values={salonName:s.salon_name,address:s.address,city:s.city,region:s.region,phoneNumber:s.phone_number};Object.entries(values).forEach(([k,v])=>{if(form.elements[k])form.elements[k].value=v||"";});
   form.onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(form));try{await request("/api/pos",{action:"update-settings",...v});await loadBase();flash("Store information saved.");}catch(err){flash(err.message,true);}};
  }
 }
@@ -221,10 +221,6 @@ function bindSettings(module){
  const f=$("settingsModuleForm");if(!f)return;
  f.onsubmit=async e=>{e.preventDefault();const fd=new FormData(f),payload={};Array.from(f.elements).forEach(el=>{if(!el.name)return;payload[el.name]=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.value;});
  try{
-  if(module==="store"){
-   const old=state.bootstrap?.settings||{};
-   await request("/api/pos",{action:"update-settings",salonName:old.salon_name||"Salon de Styles",address:old.address||"",city:old.city||"",region:old.region||"",phoneNumber:old.phone_number||""});
-  }
   if(module==="printing"||module==="station"||module==="payments"){
    const old=state.bootstrap?.systemSettings||{};
    const merged={stationName:payload.stationName||old.stationName||"Reception",printerMode:payload.printerMode||old.printerMode||"browser",paperWidthMm:Number(payload.paperWidthMm||old.paperWidthMm||80),receiptCopies:Number(payload.receiptCopies||old.receiptCopies||1),cashEnabled:payload.cashEnabled??old.cashEnabled??true,mtnEnabled:payload.mtnEnabled??old.mtnEnabled??true,airtelEnabled:payload.airtelEnabled??old.airtelEnabled??true,cardEnabled:payload.cardEnabled??old.cardEnabled??false};
@@ -243,20 +239,19 @@ const originalRender=render;
 async function init(){
  css();
  root.innerHTML='<div class="bo-empty">Back Office is ready. Open the Back Office tile to load settings.</div>';
- const observer=new MutationObserver(()=>{
-  const section=document.getElementById("backoffice");
-  if(section?.classList.contains("active")&&!root.dataset.loaded){
-   root.dataset.loaded="1";state.bootstrap=null;state.tab="general";
-   render().then(()=>renderModuleBack()).catch(e=>flash(e.message,true));
-  }
- });
+ let wasActive=false;
  const section=document.getElementById("backoffice");
- if(section){observer.observe(section,{attributes:true,attributeFilter:["class"]});if(section.classList.contains("active")){root.dataset.loaded="1";render();}}
+ const observer=new MutationObserver(()=>{
+  const active=!!section?.classList.contains("active");
+  if(active&&!wasActive){state.bootstrap=null;state.tab="general";render().then(()=>renderModuleBack()).catch(e=>flash(e.message,true));}
+  wasActive=active;
+ });
+ if(section){observer.observe(section,{attributes:true,attributeFilter:["class"]});if(section.classList.contains("active")){wasActive=true;render().then(()=>renderModuleBack());}}
  root.addEventListener("click",e=>{
   const b=e.target.closest("[data-open-module]");if(b&&b.dataset.openModule){openModule(b.dataset.openModule);}
  });
  const navObserver=new MutationObserver(()=>{const sec=document.getElementById("backoffice");if(sec?.classList.contains("active")){state.bootstrap=null;render().then(()=>renderModuleBack());}});
- observer.observe(root,{childList:true,subtree:true});
+
 }
 init();
 })();
