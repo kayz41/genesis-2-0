@@ -11,7 +11,7 @@ function validPayload(value) {
   let encoded;
   try { encoded = JSON.stringify(value); } catch { return false; }
   if (!encoded || Buffer.byteLength(encoded, "utf8") > 50000) return false;
-  const forbidden = /(^|\\.)__(proto|defineGetter|defineSetter)__($|\\.)/i;
+  const forbidden = /(^|\.)__(proto|defineGetter|defineSetter)__($|\.)/i;
   const walk = (v, depth = 0) => {
     if (depth > 8) return false;
     if (Array.isArray(v)) return v.length <= 500 && v.every(x => walk(x, depth + 1));
