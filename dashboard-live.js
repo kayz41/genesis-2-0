@@ -1,0 +1,142 @@
+(() => {
+"use strict";
+const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let state={data:null,period:"week",start:"",end:"",timer:null,offline:false};
+const money=n=>(state.data?.currency||"UGX")+" "+Number(n||0).toLocaleString("en-UG");
+const dateText=v=>v?new Date(v).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not recorded";
+async function request(url){
+ const r=await fetch(url,{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
+ if(r.status===401){location.replace("/pos.html?next=%2F");throw Error("Authentication required");}
+ if(r.status===403)throw Error("Your account is signed in but does not have Owner Dashboard permission.");
+ const type=r.headers.get("content-type")||"";
+ if(!r.ok)throw Error("Dashboard request failed ("+r.status+")");
+ if(type.includes("text/csv"))return r.text();
+ const d=await r.json();if(!d.ok)throw Error(d.error||"Dashboard data unavailable");return d;
+}
+function setLive(ok){
+ const pill=$("#live-status"),updated=$("#last-updated");
+ if(pill){pill.textContent=ok?"● LIVE":"● OFFLINE, RETRYING";pill.style.color=ok?"var(--green)":"var(--red)";}
+ if(updated)updated.textContent=ok?"Last updated "+new Date().toLocaleTimeString():"Last successful update "+(state.data?new Date(state.data.generatedAt).toLocaleTimeString():"—");
+}
+function changeLabel(id,value){
+ const el=$("#"+id);if(!el)return;
+ if(value===null||!Number.isFinite(value)){el.textContent="— vs previous period";el.className="delta neutral";return;}
+ el.textContent=(value>0?"↗ ":"")+(value<0?"↘ ":"")+Math.abs(value).toFixed(1)+"% vs previous period";
+ el.className="delta "+(value>0?"":"neutral");
+}
+function renderKpis(d){
+ const s=d.summary;
+ $("#gross").textContent=money(s.grossSales);$("#orders").textContent=Number(s.orderCount||0).toLocaleString();
+ $("#average").textContent=money(s.averageOrderValue);
+ changeLabel("gross-change",s.previousGrossSales>0?Number(s.changePercent):null);
+ const orderChange=s.previousOrderCount>0?((s.orderCount-s.previousOrderCount)/s.previousOrderCount)*100:null;
+ changeLabel("orders-change",orderChange);
+ const session=s.cashierSession;
+ $("#cashier-name").textContent=session?.name||"No active session";
+ $("#cashier-state").innerHTML=session?'<span class="status">OPEN · LIVE</span>':'<span class="status void">CLOSED</span>';
+ $("#sales-currency").textContent="Revenue · "+d.currency;
+}
+function renderChart(d){
+ for(const id of ["salesChart","salesChart2"]){
+  const svg=$("#"+id);if(!svg)continue;
+  const rows=d.sales||[];
+  if(!rows.length){svg.innerHTML='<text x="350" y="108" text-anchor="middle" fill="#9299a7" font-size="14">No sales recorded yet</text>';continue;}
+  const W=700,H=220,L=45,R=14,T=16,B=38,max=Math.max(1,...rows.map(x=>Number(x.revenue)));
+  let grid="";for(let i=0;i<4;i++){const y=T+i*(H-T-B)/3;grid+='<line x1="'+L+'" y1="'+y+'" x2="'+(W-R)+'" y2="'+y+'" stroke="#2a2d34" stroke-dasharray="3 5"/>';}
+  const pts=rows.map((x,i)=>[L+(rows.length===1?0:i*(W-L-R)/(rows.length-1)),T+(H-T-B)*(1-Number(x.revenue)/max)]);
+  const path=pts.map((p,i)=>(i?"L":"M")+p[0]+","+p[1]).join(" ");
+  const labels=rows.map((x,i)=>'<text x="'+pts[i][0]+'" y="210" text-anchor="middle" fill="#818896" font-size="10">'+esc(new Date(x.day).toLocaleDateString(undefined,{month:"short",day:"numeric"}))+'</text>').join("");
+  svg.innerHTML=grid+'<path d="'+path+'" fill="none" stroke="#d9b46b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'+pts.map(p=>'<circle cx="'+p[0]+'" cy="'+p[1]+'" r="4" fill="#f0d49b"/>').join("")+labels;
+ }
+}
+function renderServices(d){
+ const rows=d.services||[],total=Number(d.summary.orderCount||0);
+ $("#service-count").textContent=Number(d.summary.orderCount||0).toLocaleString();
+ $("#service-key").innerHTML=rows.length?rows.slice(0,5).map((x,i)=>'<div class="keyrow"><span><i style="background:'+["var(--gold)","var(--blue)","var(--green)"][i%3]+'"></i>'+esc(x.name)+'</span><b>'+(total?(Number(x.orders)/total*100).toFixed(1):"0.0")+'%</b></div>').join(""):'<div class="sub">No services sold yet</div>';
+ const ring=$("#overview .ring");if(ring){let p=0;const colors=["var(--gold)","var(--blue)","var(--green)"];const stops=rows.slice(0,5).map((x,i)=>{const start=p;p+=total?Number(x.sales)/total*100:0;return colors[i%3]+" "+start+"% "+p+"%";});ring.style.background=stops.length?"conic-gradient("+stops.join(",")+")":"#292d35";}
+}
+function renderStaff(d){
+ const rows=d.staff||[],total=rows.reduce((n,x)=>n+Number(x.sales),0);
+ const html=rows.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+Number(x.orders)+'</td><td>'+Number(x.services)+'</td><td>'+money(x.sales)+'</td><td>'+(total?(Number(x.sales)/total*100).toFixed(1):"0.0")+'%</td></tr>').join("");
+ $("#team-rows").innerHTML=html||'<tr><td colspan="5">No staff sales yet</td></tr>';
+ $("#top-staff").innerHTML=rows.length?rows.slice(0,5).map(x=>'<div class="barrow"><span class="name">'+esc(x.name)+'</span><div class="track"><div class="fill" style="width:'+(total?Number(x.sales)/total*100:0)+'%"></div></div><b>'+money(x.sales)+'</b></div>').join(""):'<div class="sub">No staff sales yet</div>';
+}
+function renderPayments(d){
+ const rows=d.payments||[],total=rows.reduce((n,x)=>n+Number(x.amount),0);
+ const names={"Cash":"Cash","MTN Mobile Money":"MTN Mobile Money","Airtel Money":"Airtel Money","Card":"Card","Cheque":"Cheque","Gift Card":"Gift Card"};
+ const html=rows.map((x,i)=>'<div class="barrow"><span class="name">'+esc(names[x.method]||x.method)+'</span><div class="track"><div class="fill" style="width:'+(total?Number(x.amount)/total*100:0)+'%;background:'+["var(--gold)","var(--blue)","var(--green)"][i%3]+'"></div></div><b>'+money(x.amount)+'</b></div>').join("");
+ const empty='<div class="sub">No payments yet</div>';
+ $("#payment-channels").innerHTML=html||empty;$("#payment-breakdown").innerHTML=html||empty;
+ $("#payment-kpis").innerHTML=rows.length?rows.map(x=>'<div class="card"><div class="kpihead">'+esc(names[x.method]||x.method)+'</div><div class="value">'+money(x.amount)+'</div><div class="sub">'+(total?(Number(x.amount)/total*100).toFixed(1):"0.0")+'% of settled payments</div></div>').join(""):'<div class="card"><div class="sub">No payments yet</div></div>';
+ const ring=$("#payments .ring");if(ring){let p=0;const stops=rows.map((x,i)=>{const start=p;p+=total?Number(x.amount)/total*100:0;return ["var(--gold)","var(--blue)","var(--green)"][i%3]+" "+start+"% "+p+"%";});ring.style.background=stops.length?"conic-gradient("+stops.join(",")+")":"#292d35";}
+}
+function renderActivity(d){
+ const rows=d.activity||[];
+ $("#logs").innerHTML=rows.map(x=>'<tr><td>'+esc(dateText(x.created_at))+'</td><td>'+esc(x.actor||"System")+'</td><td>'+esc(x.action)+'</td><td>'+esc(x.entity_type+" "+(x.entity_id||""))+'</td><td>LIVE</td></tr>').join("")||'<tr><td colspan="5">No activity yet</td></tr>';
+ const alertRows=d.alerts||[];
+ $("#pending-alerts").innerHTML=alertRows.map(x=>'<div class="event"><div class="eventico">!</div><div><b>'+esc(x.action.replaceAll("_"," "))+'</b><small>'+esc(x.actor||"System")+' · '+esc(dateText(x.created_at))+'</small></div></div>').join("")||'<div class="sub">No pending alerts</div>';
+}
+function renderObservations(d){
+ const host=$("#sales-observations");if(!host)return;
+ const peak=(d.sales||[]).slice().sort((a,b)=>Number(b.revenue)-Number(a.revenue))[0];
+ const top=(d.services||[])[0];
+ const total=Number(d.summary.grossSales||0),count=Number(d.summary.orderCount||0);
+ host.innerHTML=count?'<div class="event"><div class="eventico">↗</div><div><b>Highest revenue interval: '+esc(peak?.day||"—")+'</b><small>'+money(peak?.revenue||0)+'</small></div></div><div class="event"><div class="eventico">◉</div><div><b>Leading service: '+esc(top?.name||"—")+'</b><small>'+money(top?.sales||0)+' in paid orders</small></div></div><div class="event"><div class="eventico">▤</div><div><b>Average order value: '+money(d.summary.averageOrderValue)+'</b><small>'+count+' paid and settled orders</small></div></div>':'<div class="sub">No sales recorded yet</div>';
+}
+function renderRecent(d){
+ const rows=d.recentOrders||[];
+ $("#recent").innerHTML=rows.filter(x=>x.status==="settled").map(x=>'<tr><td>'+esc(x.order_number)+'</td><td>'+esc(new Date(x.occurred_at).toLocaleTimeString())+'</td><td>'+esc(x.staff||"Unassigned")+'</td><td>'+esc(x.services||"—")+'</td><td>'+esc(x.payment_summary||"—")+'</td><td>'+money(x.total_ugx)+'</td><td><span class="status">SETTLED</span></td></tr>').join("")||'<tr><td colspan="7">No sales recorded yet</td></tr>';
+}
+function renderOperations(d){
+ const o=d.operations,session=o.cashierSession;
+ const items=[
+  ["Database",o.database==="connected"?"Connected":"Unavailable"],
+  ["Last order received",o.lastOrderAt?dateText(o.lastOrderAt):"No orders received yet"],
+  ["Cashier session",session?"Open · "+session.name:"Closed · No active session"],
+  ["Last backup",o.lastBackup||"Not recorded"],
+  ["Printer",o.printer||"Not configured"],
+  ["Failed / voided today",String(o.failedOrVoidedToday||0)+" voided · failed states not stored"]
+ ];
+ $("#operations").innerHTML=items.map((x,i)=>'<div class="event"><div class="eventico">'+(i===0&&o.database==="connected"?"✓":"·")+'</div><div><b>'+esc(x[0])+'</b><small>'+esc(x[1])+'</small></div></div>').join("");
+}
+function render(d){
+ state.data=d;renderKpis(d);renderChart(d);renderServices(d);renderStaff(d);renderPayments(d);renderActivity(d);renderRecent(d);renderOperations(d);renderObservations(d);
+ const title=$(".heading h1");if(title&&!title.dataset.personalized){title.textContent="Owner dashboard";title.dataset.personalized="1";}
+ const foot=$(".sidefoot");if(foot)foot.innerHTML="<strong>GENESIS LIVE</strong>Authenticated Owner Dashboard · Neon records";
+}
+function query(){
+ const params=new URLSearchParams({period:state.period});
+ if(state.period==="custom"){params.set("start",state.start);params.set("end",state.end);}
+ return params.toString();
+}
+async function refresh(){
+ try{const d=await request("/api/owner-dashboard?"+query());render(d);state.offline=false;setLive(true);}
+ catch(e){if(e.message==="Access denied")return;state.offline=true;setLive(false);}
+}
+function exportReport(){const a=document.createElement("a");a.href="/api/owner-dashboard?"+query()+"&export=csv";a.download="genesis-owner-report.csv";document.body.appendChild(a);a.click();a.remove();}
+async function start(){
+ const shell=$(".shell");if(shell)shell.style.visibility="hidden";
+ try{
+  const me=await request("/api/auth");
+  const access=await request("/api/access");
+  if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){
+   if(shell)shell.style.visibility="visible";
+   const h=$(".heading h1"),p=$(".heading p");if(h)h.textContent="Access restricted";if(p)p.textContent="Your account does not have permission to view Owner Dashboard. Sign in with the owner account or ask the owner to grant Reports access.";
+   setLive(false);return;
+  }
+  const title=$(".heading h1");if(title)title.textContent="Owner dashboard";
+  const crumb=$(".crumb");if(crumb)crumb.textContent="Salon de Styles / Management / "+(access.employee?.role||"Owner");
+  const avatar=$(".avatar");if(avatar)avatar.textContent=(me.employee?.firstName||"O")[0].toUpperCase();
+  $$(".nav button").forEach(b=>b.addEventListener("click",()=>{$$(".nav button").forEach(x=>x.classList.remove("active"));$$(".page").forEach(x=>x.classList.remove("active"));b.classList.add("active");$("#"+b.dataset.page)?.classList.add("active");window.scrollTo({top:0,behavior:"smooth"});}));
+  $("#range").addEventListener("change",e=>{state.period=e.target.value;const custom=state.period==="custom";$("#start-date").hidden=!custom;$("#end-date").hidden=!custom;if(!custom)refresh();});
+  $("#start-date").addEventListener("change",e=>{state.start=e.target.value;if(state.end)refresh();});
+  $("#end-date").addEventListener("change",e=>{state.end=e.target.value;if(state.start)refresh();});
+  $("#export").addEventListener("click",exportReport);
+  $("#search").addEventListener("input",e=>{$$("#logs tr").forEach(r=>r.style.display=r.textContent.toLowerCase().includes(e.target.value.toLowerCase())?"":"none");});
+  if(shell)shell.style.visibility="visible";
+  await refresh();state.timer=setInterval(refresh,15000);
+ }catch(e){if(e.message==="Authentication required")return;if(shell)shell.style.visibility="visible";const h=$(".heading h1"),p=$(".heading p");if(h)h.textContent="Dashboard unavailable";if(p)p.textContent=e.message||"Unable to load dashboard. Please retry.";setLive(false);}
+}
+start();
+})();
