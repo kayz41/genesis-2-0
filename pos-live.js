@@ -137,9 +137,16 @@ async function saveOrder(settleAfter=false){
  }catch(e){alert(e.message);}
 }
 function recall(){
- const q=($("recallSearch").value||"").toLowerCase(),paid=S.mode==="paid";
- const list=S.orders.filter(o=>paid?o.status==="SETTLED":o.status==="PENDING").filter(o=>(o.id+" "+o.cashier+" "+o.payment).toLowerCase().includes(q));
- $("showPendingOrders").classList.toggle("gold",!paid);$("showPaidOrders").classList.toggle("gold",paid);
+ const q=($("recallSearch").value||"").toLowerCase();
+ const ownName=S.employee?[S.employee.firstName,S.employee.lastName].filter(Boolean).join(" ").toLowerCase():"";
+ const list=S.orders.filter(o=>{
+  if(S.mode==="paid")return o.status==="SETTLED";
+  if(S.mode==="open")return o.status==="PENDING";
+  return String(o.cashier||"").toLowerCase()===ownName;
+ }).filter(o=>(o.id+" "+o.cashier+" "+o.payment).toLowerCase().includes(q));
+ $("showMyOrders").classList.toggle("gold",S.mode==="my");
+ $("showPendingOrders").classList.toggle("gold",S.mode==="open");
+ $("showPaidOrders").classList.toggle("gold",S.mode==="paid");
  $("recallRows").innerHTML=list.map(o=>'<div class="order-row"><div class="order-meta"><b>'+esc(o.id)+'</b><small>'+o.lines.map(l=>esc(l.qty+" × "+l.service+" · "+l.barber)).join("<br>")+'</small><small>'+esc(o.status+" · "+o.payment+" · "+o.cashier+" · "+o.date)+'</small></div><b>'+cash(o.total)+'</b><div class="row order-tools">'+(paid?'<span class="status">PAID</span>':'<button class="btn gold" data-settle="'+esc(o.dbId)+'">SETTLE</button>')+(can("void")&&!paid?'<button class="btn red" data-void-order="'+esc(o.dbId)+'">VOID</button>':'')+'<button class="btn" data-print="'+esc(o.dbId)+'">PRINT</button></div></div>').join("")||'<div class="empty">No orders found.</div>';
  $("recallRows").querySelectorAll("[data-settle]").forEach(b=>b.onclick=()=>openSettle(b.dataset.settle));
  $("recallRows").querySelectorAll("[data-void-order]").forEach(b=>b.onclick=async()=>{const reason=prompt("Reason for voiding this unpaid order:");if(!reason||reason.trim().length<3)return;try{await api("/api/pos",{action:"void-order",orderId:b.dataset.voidOrder,reason:reason.trim()});await ordersLoad();recall();}catch(e){alert(e.message);}});
@@ -175,7 +182,7 @@ async function pay(){
  const o=S.settlement;if(!o)return;const tender=Number($("cashTendered").value),method=settlementMethod==="Credit / Debit Card"?"Card":settlementMethod;
  if(!Number.isSafeInteger(tender)||tender<1){alert("Enter a whole-number amount received.");return;}
  const amount=Math.min(tender,o.balance);if(method!=="Cash"&&tender!==amount){alert("For non-cash payments, enter the exact amount being paid.");return;}
- try{await api("/api/pos",{action:"add-payment",orderId:o.dbId,amount,tendered:method==="Cash"?tender:amount,method,reference:$("settleReference")?.value.trim()||""});await ordersLoad();const next=S.orders.find(x=>x.dbId===o.dbId);S.settlement=null;S.mode=next?.status==="SETTLED"?"paid":"pending";alert(next?.status==="SETTLED"?"Payment completed. Change due: "+cash(Math.max(0,tender-amount)):"Partial payment saved. Remaining balance: "+cash(next?.balance||0));show("recall");}
+ try{await api("/api/pos",{action:"add-payment",orderId:o.dbId,amount,tendered:method==="Cash"?tender:amount,method,reference:$("settleReference")?.value.trim()||""});await ordersLoad();const next=S.orders.find(x=>x.dbId===o.dbId);S.settlement=null;S.mode=next?.status==="SETTLED"?"paid":"open";alert(next?.status==="SETTLED"?"Payment completed. Change due: "+cash(Math.max(0,tender-amount)):"Partial payment saved. Remaining balance: "+cash(next?.balance||0));show("recall");}
  catch(e){alert(e.message);}
 }
 async function reports(){
@@ -270,8 +277,8 @@ function bind(){
  $("addonScrollRight").onclick=()=>$("orderAddons")?.scrollBy({left:160,behavior:"smooth"});
  
  document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>show(b.dataset.goto));
- $("showPendingOrders").onclick=()=>{S.mode="pending";recall();};$("showPaidOrders").onclick=()=>{S.mode="paid";recall();};$("recallSearch").oninput=recall;
- $("openRecallFromOrder").onclick=()=>{S.mode="pending";show("recall");};$("settleBack").onclick=()=>show("recall");$("confirmSettlement").onclick=pay;
+ $("showMyOrders").onclick=()=>{S.mode="my";recall();};$("showPendingOrders").onclick=()=>{S.mode="open";recall();};$("showPaidOrders").onclick=()=>{S.mode="paid";recall();};$("recallSearch").oninput=recall;
+ $("openRecallFromOrder").onclick=()=>{S.mode="open";show("recall");};$("settleBack").onclick=()=>show("recall");$("confirmSettlement").onclick=pay;
  $("cashTendered").oninput=()=>{const o=S.settlement;if(!o)return;const v=Number($("cashTendered").value)||0;text("settlePaid",cash(o.amountPaid+Math.min(v,o.balance)));text("settleBalance",cash(Math.max(0,o.balance-v)));};
  document.querySelectorAll("[data-method]").forEach(b=>b.onclick=()=>{settlementMethod=b.dataset.method;document.querySelectorAll("[data-method]").forEach(x=>x.classList.toggle("selected",x===b));});
  document.querySelectorAll("[data-quick-cash]").forEach(b=>b.onclick=()=>{$("cashTendered").value=b.dataset.quickCash;$("cashTendered").dispatchEvent(new Event("input"));});
