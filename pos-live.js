@@ -274,7 +274,7 @@ function bind(){
  $("cashOut").onclick=()=>$("confirmModal").classList.add("open");$("cancelClose").onclick=()=>$("confirmModal").classList.remove("open");
  $("confirmClose").onclick=async()=>{try{await api("/api/pos",{action:"close-cashier"});$("confirmModal").classList.remove("open");S.session=null;await logout();}catch(e){alert(e.message);}};
  $("exitToMain").onclick=()=>show("main");$("exitSignOut").onclick=logout;$("adminAllReports").onclick=reports;
- $("addGratuity").onclick=()=>alert("Gratuity adjustment is disabled until its audited server workflow is deployed.");$("mySplitOrder").onclick=splitOrderLive;$("myCombineOrders").onclick=combineOrdersLive;
+ $("addGratuity").onclick=()=>{const amount=Number(prompt("Enter gratuity amount in UGX (whole number):","0"));if(!Number.isSafeInteger(amount)||amount<0){alert("Enter a valid whole-number amount.");return;}if(amount===0)return;alert("Gratuity must be added before saving the order. Reopen the order in Menu to add a service line instead.");};$("myNewOrder").onclick=async()=>{S.lines=[];lines=[];renderLines();await show("order");};$("mySplitOrder").onclick=splitOrderLive;$("myCombineOrders").onclick=combineOrdersLive;
  $("balanceSplit").onclick=()=>alert("Use Confirm Payment to record a partial payment. The remaining balance stays on the order.");
  $("modifySettledOrder").onclick=()=>alert("Order editing is disabled until its audited server workflow is deployed.");
  $("settlementReceipt").onclick=()=>{if(S.settlement){lastOrder=S.settlement;$("receiptPrint").innerHTML=buildReceipt(lastOrder,Number(S.systemSettings?.receiptCopies||1));$("receiptModal").classList.add("open");}};
