@@ -354,7 +354,11 @@ function bindPanelPin(){
  $("placeholderBack").onclick=()=>{view("main");main();};
 }
 async function start(){
- bind();bindPanelPin();top();view("main");updateMenuLocks();
+ // Install the Main Menu PIN/tile handlers first so an unrelated optional panel control
+ // can never prevent the primary navigation from becoming interactive.
+ bindPanelPin();
+ try{bind();}catch(error){console.error("Genesis POS control initialization:",error);text("trialStatus","Some controls could not initialize. Main Menu navigation remains available.");}
+ top();view("main");updateMenuLocks();
  try{
   const me=await api("/api/auth");
   S.employee=me.employee;staff=me.employee.firstName+" "+me.employee.lastName;
