@@ -119,6 +119,7 @@ function addLineLive(id){
 }
 function renderLines(){
  const body=$("orderLines");if(!body)return;text("lineCount",S.lines.length+" items");
+ const settleButton=$("ticketSettle");if(settleButton)settleButton.disabled=S.lines.length===0;
  body.innerHTML=S.lines.length?S.lines.map((l,i)=>'<tr><td><b>'+esc(l.service)+'</b><br><select data-stylist="'+i+'">'+S.stylists.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===l.stylistId?"selected":"")+'>'+esc(s.display_name)+'</option>').join("")+'<option value="" '+(!l.stylistId?"selected":"")+'>Unassigned</option></select></td><td><div class="row" style="gap:3px;flex-wrap:nowrap"><button class="btn" data-down="'+i+'" type="button">−</button><input data-qty="'+i+'" type="number" min="1" max="100" value="'+l.qty+'" style="width:42px"><button class="btn" data-up="'+i+'" type="button">+</button></div></td><td>'+cash(l.price)+'</td><td>'+cash(l.price*l.qty)+'</td><td><button class="btn red" data-remove="'+i+'" type="button">×</button></td></tr>').join(""):'<tr><td colspan="5" class="empty">Tap a service to start the ticket.</td></tr>';
  body.querySelectorAll("[data-stylist]").forEach(x=>x.onchange=()=>{const l=S.lines[+x.dataset.stylist];l.stylistId=x.value||null;l.barber=S.stylists.find(s=>s.id===l.stylistId)?.display_name||"Unassigned";});
  body.querySelectorAll("[data-qty]").forEach(x=>x.onchange=()=>{S.lines[+x.dataset.qty].qty=Math.max(1,Math.min(100,Number(x.value)||1));renderLines();});
@@ -127,12 +128,12 @@ function renderLines(){
  body.querySelectorAll("[data-remove]").forEach(x=>x.onclick=()=>{S.lines.splice(+x.dataset.remove,1);renderLines();});
  const total=S.lines.reduce((n,l)=>n+l.price*l.qty,0);text("subtotal",cash(total));text("total",cash(total));lines=S.lines;
 }
-async function saveOrder(){
+async function saveOrder(settleAfter=false){
  if(!S.lines.length){alert("Add at least one service.");return;}
  try{
   const b=await api("/api/pos",{action:"create-order",items:S.lines.map(l=>({serviceId:l.serviceId,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price})),paymentReference:$("paymentRef").value.trim()});
   const o={id:b.order.orderNumber,dbId:b.order.id,time:new Date().toLocaleTimeString(),date:new Date().toLocaleDateString(),cashier:staff,total:b.order.totalUgx,amountPaid:0,balance:b.order.balanceUgx,status:"PENDING",payment:"Unpaid",reference:$("paymentRef").value.trim(),lines:S.lines.map(l=>({...l}))};
-  S.lines=[];lines=[];await ordersLoad();lastOrder=o;$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");renderLines();
+  S.lines=[];lines=[];await ordersLoad();lastOrder=o;renderLines();if(settleAfter){openSettle(o.dbId);return;}$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");
  }catch(e){alert(e.message);}
 }
 function recall(){
@@ -249,7 +250,13 @@ async function employeesRender(){
 function bind(){
  $("signIn").onclick=login;$("staffPin").maxLength=4;$("employee")?.closest(".field")?.classList.add("hide");
  $("staffPin").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.stopImmediatePropagation();login();}},true);
- $("saveNew").onclick=saveOrder;
+ $("saveNew").onclick=()=>saveOrder(false);
+ $("ticketSaveNew").onclick=()=>saveOrder(false);
+ $("ticketSettle").onclick=()=>saveOrder(true);
+ $("ticketCancel").onclick=()=>{if(!S.lines.length||confirm("Clear the current unsaved ticket?")){S.lines=[];lines=[];renderLines();}};
+ $("ticketExit").onclick=()=>{if(!S.lines.length||confirm("Leave this ticket and return to the Main Menu?")){S.lines=[];lines=[];renderLines();show("main");}};
+ $("ticketScrollUp").onclick=()=>$("orderLines")?.closest(".tablewrap")?.scrollBy({top:-180,behavior:"smooth"});
+ $("ticketScrollDown").onclick=()=>$("orderLines")?.closest(".tablewrap")?.scrollBy({top:180,behavior:"smooth"});
  const backOrder=()=>{if(S.lines.length&&!confirm("Leave Order Entry? Unsaved items will be cleared."))return;S.lines=[];lines=[];renderLines();show("main");};
  $("orderBackMain").onclick=backOrder;
  $("orderBackMainBottom").onclick=backOrder;
