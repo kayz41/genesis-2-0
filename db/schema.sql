@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS employees (
   is_owner boolean NOT NULL DEFAULT false,
   pin_hash text,
   pin_fingerprint text UNIQUE,
+  pin_is_default boolean NOT NULL DEFAULT true,
   owner_key_hash text,
   phone text,
   email text,
