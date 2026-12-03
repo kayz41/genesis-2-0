@@ -5,7 +5,7 @@ if (!root) return;
 const $ = (id) => root.querySelector("#" + id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money = (v) => "UGX " + Number(v || 0).toLocaleString("en-UG");
-const state = { tab:"general", module:"", bootstrap:null, employees:[], configs:{}, busy:false };
+const state = { tab:"general", module:"", bootstrap:null, employees:[], configs:{}, busy:false,canManageStaff:true };
 const tabs = [
   ["general","⚙","General settings"],["store","▣","Store settings"],["station","▤","Station settings"],
   ["printing","▧","Printing"],["customer-display","▣","Customer display"],
@@ -93,8 +93,8 @@ function css() {
 }
 async function loadBase(){
  const base=await request("/api/pos?action=bootstrap");
- let staff={employees:[]};
- try{staff=await request("/api/owner");}catch(e){if(!/Administrator access required|403/.test(e.message))throw e;}
+ let staff={employees:[]};state.canManageStaff=true;
+ try{staff=await request("/api/owner");}catch(e){if(!/Administrator access required|403/.test(e.message))throw e;state.canManageStaff=false;}
  state.bootstrap=base;state.employees=staff.employees||[];
 }
 function generalView(){
@@ -141,6 +141,7 @@ function serviceView(){
  <div class="bo-list">${rows.map(x=>`<div class="bo-item"><span><b>${esc(x.name)}</b><small>${esc(x.category_name||"No group")} · ${money(x.price_ugx)}</small></span><div class="bo-row"><button class="bo-btn" data-edit-service="${esc(x.id)}">EDIT</button><button class="bo-btn bo-danger" data-disable-service="${esc(x.id)}">DEACTIVATE</button></div></div>`).join("")||'<div class="bo-empty">No services or products yet.</div>'}</div></section></div><div class="bo-right"><section class="bo-card"><h2>Catalogue rules</h2><p>Prices are stored as whole UGX values. Deactivating an item preserves historic order records and removes it from new Order Entry tickets.</p></section></div></div>`;
 }
 function staffView(){
+ if(!state.canManageStaff)return `<div class="bo-layout"><div class="bo-stack"><section class="bo-card"><h2>Staff accounts</h2><div class="bo-empty">Employee accounts, PIN assignment and role administration are restricted to the Owner / Administrator. You can use other Back Office modules allowed by your permissions.</div></section></div></div>`;
  const employees=state.employees, areas=["backoffice","reports","cashier","orders","services","stylists","employees","settings","audit","void"];
  const labels={backoffice:"Back Office",reports:"Reports",cashier:"Cashier sessions",orders:"Orders & recall",services:"Services",stylists:"Stylists",employees:"Staff accounts",settings:"Settings",audit:"Audit history",void:"Void orders"};
  return `<div class="bo-layout"><div class="bo-stack"><section class="bo-card"><h2>Create staff account</h2><form id="staffForm"><div class="bo-fields"><div class="bo-field"><label>First name</label><input name="firstName" required maxlength="80"></div><div class="bo-field"><label>Last name</label><input name="lastName" required maxlength="80"></div><div class="bo-field"><label>Role</label><select name="role"><option value="cashier">Staff / Cashier</option><option value="manager">Manager</option><option value="admin">Administrator</option></select></div><div class="bo-field"><label>Personal PIN (1–4 digits)</label><input name="pin" type="password" inputmode="numeric" maxlength="4" required></div></div><h3>Function permissions</h3><div class="bo-fields">${areas.map(a=>`<label><input type="checkbox" name="perm-${a}" ${["orders","cashier"].includes(a)?"checked":""}> ${labels[a]}</label>`).join("")}</div><button class="bo-btn bo-primary">CREATE STAFF ACCOUNT</button></form></section><section class="bo-card"><h2>Existing staff</h2><div class="bo-list">${employees.map(e=>`<div class="bo-item" data-staff-card="${esc(e.id)}"><span><b>${esc(e.first_name+" "+e.last_name)} ${e.is_owner?"· OWNER":""}</b><small>${esc(e.role)} · ${e.active?"Active":"Inactive"} · ${e.has_pin?"PIN assigned":"No PIN"}</small></span><div class="bo-row">${e.is_owner?"":`<button class="bo-btn" data-reset-pin="${esc(e.id)}">SET PIN</button><button class="bo-btn" data-toggle-staff="${esc(e.id)}">${e.active?"DISABLE":"ENABLE"}</button>`}</div></div>`).join("")||'<div class="bo-empty">No staff accounts found.</div>'}</div></section></div><div class="bo-right"><section class="bo-card"><h2>Owner PIN</h2><form id="ownerPinForm"><div class="bo-field"><label>New owner PIN (1–4 digits)</label><input name="pin" type="password" inputmode="numeric" maxlength="4" required></div><button class="bo-btn bo-primary">CHANGE OWNER PIN</button></form><p class="bo-help">PINs are hashed on the server and are never displayed after saving.</p></section><section class="bo-card"><h2>Permission areas</h2><p>${areas.map(a=>labels[a]).join(" · ")}</p></section></div></div>`;
