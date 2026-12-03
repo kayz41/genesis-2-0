@@ -225,6 +225,7 @@ function bind(){
  $("signIn").onclick=login;$("staffPin").maxLength=4;$("employee")?.closest(".field")?.classList.add("hide");
  $("staffPin").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.stopImmediatePropagation();login();}},true);
  $("saveNew").onclick=saveOrder;$("addMen").onclick=()=>{};$("addChild").onclick=()=>{};
+ $("orderBackMain").onclick=()=>{if(S.lines.length&&!confirm("Leave Order Entry? Unsaved items will be cleared."))return;S.lines=[];lines=[];renderLines();show("main");};
  
  document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>show(b.dataset.goto));
  $("showPendingOrders").onclick=()=>{S.mode="pending";recall();};$("showPaidOrders").onclick=()=>{S.mode="paid";recall();};$("recallSearch").oninput=recall;
@@ -275,7 +276,13 @@ async function confirmPanelAccess(){
   if(area&&!can(area))throw Error("This PIN is valid, but this account is not authorized for that panel.");
   $("panelPinModal").classList.remove("open");$("panelPinInput").value="";
   top();
-  if(panel==="cashierin"||panel==="order")await show("order");
+  if(panel==="cashierin"){
+   await bootstrap();
+   if(S.session&&S.session.employee_id!==S.employee.id)throw Error("Another cashier session is already open. Ask the administrator to close it.");
+   if(!S.session)S.session=(await api("/api/pos",{action:"open-cashier"})).session;
+   sessionOpen=true;openedAt=new Date(S.session.started_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});openedDate=new Date(S.session.started_at).toLocaleDateString();
+   view("main");main();
+  }else if(panel==="order")await show("order");
   else if(panel==="recall")await show("recall");
   else if(panel==="reports")await show("reports");
   else if(panel==="backoffice")await show("backoffice");
@@ -307,11 +314,19 @@ function bindPanelPin(){
 }
 async function start(){
  bind();bindPanelPin();top();view("main");updateMenuLocks();
- try{await api("/api/auth",{action:"logout"});}catch{}
+ try{
+  const me=await api("/api/auth");
+  S.employee=me.employee;staff=me.employee.firstName+" "+me.employee.lastName;
+  S.access=(await api("/api/access")).permissions||{};
+  if(S.access.orders||S.access.cashier||S.access.backoffice)await bootstrap();
+  sessionOpen=!!S.session;
+  openedAt=S.session?new Date(S.session.started_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"";
+  openedDate=S.session?new Date(S.session.started_at).toLocaleDateString():"";
+ }catch(e){S.employee=null;S.access={};staff=null;S.session=null;}
  try{await api("/api/health");}
  catch(e){text("trialStatus","SERVER CONNECTION UNAVAILABLE");}
  const device=navigator.userAgentData?.platform||navigator.platform||"Browser workstation";
- text("deviceName",String(device).slice(0,32));
+ text("deviceName",String(device).slice(0,32));top();main();updateMenuLocks();
 }
 window.show=show;window.renderMain=main;window.renderLines=renderLines;window.renderRecall=recall;window.renderReports=reports;window.renderOut=cashout;window.renderBarbers=backoffice;window.openSettlement=openSettle;
 start();
