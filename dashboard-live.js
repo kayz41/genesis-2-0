@@ -120,12 +120,36 @@ function bindDashboard(){
  const title=$(".heading h1");if(title)title.textContent="Owner dashboard";
  const crumb=$(".crumb");if(crumb)crumb.textContent="Salon de Styles / Management / "+(state.employee?.role||"Owner");
  const avatar=$(".avatar");if(avatar)avatar.textContent=(state.employee?.firstName||"O")[0].toUpperCase();
- $(".nav button").forEach(b=>b.addEventListener("click",()=>{$(".nav button").forEach(x=>x.classList.remove("active"));$(".page").forEach(x=>x.classList.remove("active"));b.classList.add("active");$("#"+b.dataset.page)?.classList.add("active");window.scrollTo({top:0,behavior:"smooth"});}));
- $("#range").addEventListener("change",e=>{state.period=e.target.value;const custom=state.period==="custom";$("#start-date").hidden=!custom;$("#end-date").hidden=!custom;if(!custom)refresh();});
- $("#start-date").addEventListener("change",e=>{state.start=e.target.value;if(state.end)refresh();});
- $("#end-date").addEventListener("change",e=>{state.end=e.target.value;if(state.start)refresh();});
- $("#export").addEventListener("click",exportReport);
- $("#search").addEventListener("input",e=>{$("#logs tr").forEach(r=>r.style.display=r.textContent.toLowerCase().includes(e.target.value.toLowerCase())?"":"none");});
+
+ // Keep navigation responsive even when dashboard data APIs are unavailable.
+ const nav=$(".nav");
+ if(nav&&!nav.dataset.genesisBound){
+  nav.dataset.genesisBound="1";
+  nav.addEventListener("click",event=>{
+   const button=event.target.closest("button[data-page]");
+   if(!button||!nav.contains(button))return;
+   const page=$("#"+button.dataset.page);
+   if(!page)return;
+   nav.querySelectorAll("button[data-page]").forEach(item=>item.classList.toggle("active",item===button));
+   document.querySelectorAll(".page").forEach(item=>item.classList.toggle("active",item===page));
+  });
+ }
+ const range=$("#range");
+ if(range)range.addEventListener("change",event=>{
+  state.period=event.target.value;
+  const custom=state.period==="custom";
+  const from=$("#start-date"),to=$("#end-date");
+  if(from)from.hidden=!custom;if(to)to.hidden=!custom;
+  if(!custom)refresh();
+ });
+ const from=$("#start-date"),to=$("#end-date");
+ if(from)from.addEventListener("change",event=>{state.start=event.target.value;if(state.end)refresh();});
+ if(to)to.addEventListener("change",event=>{state.end=event.target.value;if(state.start)refresh();});
+ const exportButton=$("#export");if(exportButton)exportButton.addEventListener("click",exportReport);
+ const search=$("#search");
+ if(search)search.addEventListener("input",event=>{
+  document.querySelectorAll("#logs tr").forEach(row=>row.style.display=row.textContent.toLowerCase().includes(event.target.value.toLowerCase())?"":"none");
+ });
 }
 function showOwnerLogin(message){
  const overlay=$("#owner-auth"),form=$("#owner-auth-form"),pin=$("#owner-pin"),error=$("#owner-auth-error"),shell=$(".shell");
