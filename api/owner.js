@@ -30,7 +30,7 @@ module.exports = async function handler(req, res) {
       if (!validPin(body.pin)) return jsonError(res, 400, "PIN must contain 1 to 4 digits");
       const hash = await hashPin(body.pin), fingerprint = pinFingerprint(body.pin);
       await sql.transaction([
-        sql`UPDATE employees SET pin_hash = ${hash}, pin_fingerprint = ${fingerprint}, updated_at = now()
+        sql`UPDATE employees SET pin_hash = ${hash}, pin_fingerprint = ${fingerprint}, pin_is_default = false, updated_at = now()
           WHERE id = ${actor.id} AND active = true`,
         sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id)
           VALUES (${actor.id}, ${actorName}, 'ADMIN_PIN_CHANGED', 'employee', ${actor.id})`
@@ -50,8 +50,8 @@ module.exports = async function handler(req, res) {
         return jsonError(res, 400, "Select valid Back Office permissions");
       const hash = await hashPin(pin), fingerprint = pinFingerprint(pin);
       const result = await sql.transaction([
-        sql`INSERT INTO employees (first_name, last_name, role, pin_hash, pin_fingerprint, active, permissions)
-          VALUES (${firstName}, ${lastName}, ${role}, ${hash}, ${fingerprint}, true, ${JSON.stringify(permissions)}::jsonb)
+        sql`INSERT INTO employees (first_name, last_name, role, pin_hash, pin_fingerprint, pin_is_default, active, permissions)
+          VALUES (${firstName}, ${lastName}, ${role}, ${hash}, ${fingerprint}, false, true, ${JSON.stringify(permissions)}::jsonb)
           RETURNING id, first_name, last_name, role, active, is_owner, permissions`,
         sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, details)
           VALUES (${actor.id}, ${actorName}, 'EMPLOYEE_CREATED_AND_PIN_ASSIGNED', 'employee',
@@ -70,7 +70,7 @@ module.exports = async function handler(req, res) {
         if (!validPin(body.pin)) return jsonError(res, 400, "PIN must contain 1 to 4 digits");
         const hash = await hashPin(body.pin), fingerprint = pinFingerprint(body.pin);
         await sql.transaction([
-          sql`UPDATE employees SET pin_hash = ${hash}, pin_fingerprint = ${fingerprint}, updated_at = now() WHERE id = ${employeeId}`,
+          sql`UPDATE employees SET pin_hash = ${hash}, pin_fingerprint = ${fingerprint}, pin_is_default = false, updated_at = now() WHERE id = ${employeeId}`,
           sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id)
             VALUES (${actor.id}, ${actorName}, 'STAFF_PIN_ASSIGNED_OR_RESET', 'employee', ${employeeId})`
         ]);
