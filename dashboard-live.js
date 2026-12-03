@@ -7,7 +7,7 @@ const money=n=>(state.data?.currency||"UGX")+" "+Number(n||0).toLocaleString("en
 const dateText=v=>v?new Date(v).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not recorded";
 async function request(url){
  const r=await fetch(url,{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
- if(r.status===401){location.replace("/pos.html?next=%2F");throw Error("Authentication required");}
+ if(r.status===401){const e=Error("Authentication required");e.status=401;throw e;}
  if(r.status===403)throw Error("Your account is signed in but does not have Owner Dashboard permission.");
  const type=r.headers.get("content-type")||"";
  if(!r.ok)throw Error("Dashboard request failed ("+r.status+")");
@@ -115,28 +115,42 @@ async function refresh(){
  catch(e){if(e.message==="Access denied")return;state.offline=true;setLive(false);}
 }
 function exportReport(){const a=document.createElement("a");a.href="/api/owner-dashboard?"+query()+"&export=csv";a.download="genesis-owner-report.csv";document.body.appendChild(a);a.click();a.remove();}
+function bindDashboard(){
+ const shell=$(".shell");if(shell)shell.style.visibility="visible";
+ const title=$(".heading h1");if(title)title.textContent="Owner dashboard";
+ const crumb=$(".crumb");if(crumb)crumb.textContent="Salon de Styles / Management / "+(state.employee?.role||"Owner");
+ const avatar=$(".avatar");if(avatar)avatar.textContent=(state.employee?.firstName||"O")[0].toUpperCase();
+ $(".nav button").forEach(b=>b.addEventListener("click",()=>{$(".nav button").forEach(x=>x.classList.remove("active"));$(".page").forEach(x=>x.classList.remove("active"));b.classList.add("active");$("#"+b.dataset.page)?.classList.add("active");window.scrollTo({top:0,behavior:"smooth"});}));
+ $("#range").addEventListener("change",e=>{state.period=e.target.value;const custom=state.period==="custom";$("#start-date").hidden=!custom;$("#end-date").hidden=!custom;if(!custom)refresh();});
+ $("#start-date").addEventListener("change",e=>{state.start=e.target.value;if(state.end)refresh();});
+ $("#end-date").addEventListener("change",e=>{state.end=e.target.value;if(state.start)refresh();});
+ $("#export").addEventListener("click",exportReport);
+ $("#search").addEventListener("input",e=>{$("#logs tr").forEach(r=>r.style.display=r.textContent.toLowerCase().includes(e.target.value.toLowerCase())?"":"none");});
+}
+function showOwnerLogin(message){
+ const overlay=$("#owner-auth"),form=$("#owner-auth-form"),pin=$("#owner-pin"),error=$("#owner-auth-error"),shell=$(".shell");
+ if(shell)shell.style.visibility="hidden";overlay.hidden=false;error.textContent=message||"";pin.value="";pin.focus();
+ form.onsubmit=async e=>{
+  e.preventDefault();error.textContent="";const value=pin.value.trim();
+  if(!/^[0-9]{1,4}$/.test(value)){error.textContent="Enter your 1 to 4 digit PIN.";return;}
+  const submit=$("#owner-auth-submit");submit.disabled=true;submit.textContent="VERIFYING…";
+  try{
+   const login=await fetch("/api/auth",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({action:"login",pin:value})});
+   const data=await login.json();if(!login.ok||!data.ok)throw Error(data.error||"PIN not recognized.");
+   const access=await request("/api/access");
+   if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){await fetch("/api/auth",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"logout"})});throw Error("This account does not have Owner Dashboard access.");}
+   state.employee=access.employee;overlay.hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();if(!state.timer)state.timer=setInterval(refresh,15000);
+  }catch(err){error.textContent=err.message||"Unable to sign in.";pin.value="";pin.focus();}
+  finally{submit.disabled=false;submit.textContent="OPEN LIVE DASHBOARD";}
+ };
+}
 async function start(){
  const shell=$(".shell");if(shell)shell.style.visibility="hidden";
  try{
-  const me=await request("/api/auth");
-  const access=await request("/api/access");
-  if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){
-   if(shell)shell.style.visibility="visible";
-   const h=$(".heading h1"),p=$(".heading p");if(h)h.textContent="Access restricted";if(p)p.textContent="Your account does not have permission to view Owner Dashboard. Sign in with the owner account or ask the owner to grant Reports access.";
-   setLive(false);return;
-  }
-  const title=$(".heading h1");if(title)title.textContent="Owner dashboard";
-  const crumb=$(".crumb");if(crumb)crumb.textContent="Salon de Styles / Management / "+(access.employee?.role||"Owner");
-  const avatar=$(".avatar");if(avatar)avatar.textContent=(me.employee?.firstName||"O")[0].toUpperCase();
-  $$(".nav button").forEach(b=>b.addEventListener("click",()=>{$$(".nav button").forEach(x=>x.classList.remove("active"));$$(".page").forEach(x=>x.classList.remove("active"));b.classList.add("active");$("#"+b.dataset.page)?.classList.add("active");window.scrollTo({top:0,behavior:"smooth"});}));
-  $("#range").addEventListener("change",e=>{state.period=e.target.value;const custom=state.period==="custom";$("#start-date").hidden=!custom;$("#end-date").hidden=!custom;if(!custom)refresh();});
-  $("#start-date").addEventListener("change",e=>{state.start=e.target.value;if(state.end)refresh();});
-  $("#end-date").addEventListener("change",e=>{state.end=e.target.value;if(state.start)refresh();});
-  $("#export").addEventListener("click",exportReport);
-  $("#search").addEventListener("input",e=>{$$("#logs tr").forEach(r=>r.style.display=r.textContent.toLowerCase().includes(e.target.value.toLowerCase())?"":"none");});
-  if(shell)shell.style.visibility="visible";
-  await refresh();state.timer=setInterval(refresh,15000);
- }catch(e){if(e.message==="Authentication required")return;if(shell)shell.style.visibility="visible";const h=$(".heading h1"),p=$(".heading p");if(h)h.textContent="Dashboard unavailable";if(p)p.textContent=e.message||"Unable to load dashboard. Please retry.";setLive(false);}
+  const me=await request("/api/auth");const access=await request("/api/access");
+  if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){showOwnerLogin("This account does not have Owner Dashboard access.");return;}
+  state.employee=me.employee;$("#owner-auth").hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();state.timer=setInterval(refresh,15000);
+ }catch(e){if(e.status===401||e.message==="Authentication required"){showOwnerLogin("");return;}showOwnerLogin(e.message||"Dashboard unavailable. Please sign in again.");}
 }
 start();
 })();
