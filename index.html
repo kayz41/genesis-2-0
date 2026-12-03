@@ -54,5 +54,19 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{display:grid;grid-
 <section class="page" id="activity"><div class="heading"><div><div class="eyebrow">AUDIT & OVERSIGHT</div><h1>Activity log</h1><p>A clear history of important system events.</p></div><input id="search" class="search" placeholder="Search activity…"></div><div class="card"><div class="tablewrap"><table><thead><tr><th>Timestamp</th><th>Actor</th><th>Event</th><th>Details</th><th>Environment</th></tr></thead><tbody id="logs"><tr><td colspan="5">No activity yet</td></tr></tbody></table></div></div></section>
 <div class="footnote">PROJECT GENESIS · SALON DE STYLES · LIVE OWNER DASHBOARD</div>
 </main></div>
+<div id="owner-auth" class="owner-auth" role="dialog" aria-modal="true" aria-labelledby="owner-auth-title">
+ <form id="owner-auth-form" class="owner-auth-card">
+  <div class="eyebrow">GENESIS · SALON DE STYLES</div><h1 id="owner-auth-title">Owner Dashboard</h1>
+  <p>Enter your owner or authorized manager PIN to open live monitoring.</p>
+  <label for="owner-pin">Personal PIN</label><input id="owner-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="4" pattern="[0-9]{1,4}" required placeholder="Enter PIN">
+  <div id="owner-auth-error" role="alert"></div><button class="btn gold" id="owner-auth-submit" type="submit">OPEN LIVE DASHBOARD</button>
+  <small>Your PIN is verified securely by Genesis. It is never stored in this page.</small>
+ </form>
+</div>
+<style>
+.owner-auth{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:18px;background:#0b0c0f;color:var(--text)}
+.owner-auth[hidden]{display:none}.owner-auth-card{width:min(430px,100%);padding:28px;border:1px solid #59472b;border-radius:18px;background:#15171c;box-shadow:0 20px 70px #0009;display:grid;gap:12px}
+.owner-auth-card h1{font-size:26px;margin:0}.owner-auth-card p,.owner-auth-card small{color:var(--muted);margin:0}.owner-auth-card label{font-size:12px;color:#c8cbd2}.owner-auth-card input{width:100%;padding:14px;border:1px solid #49402f;border-radius:10px;background:#0c0d10;color:#fff;font-size:20px;letter-spacing:.2em}.owner-auth-card #owner-auth-error{min-height:18px;color:#e99a9a;font-size:12px}.owner-auth-card button{padding:13px}
+</style>
 <script src="/dashboard-live.js"></script>
 </body></html>
