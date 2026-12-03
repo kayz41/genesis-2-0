@@ -51,16 +51,19 @@ module.exports = async function handler(req, res) {
     if (!MODULES.has(module)) return jsonError(res, 400, "Unknown Back Office module");
     if (!validPayload(payload)) return jsonError(res, 400, "Invalid settings payload");
     const actorName = [access.employee.first_name, access.employee.last_name].filter(Boolean).join(" ");
-    const rows = await sql`INSERT INTO backoffice_settings (module_key, payload, updated_by, updated_at)
-      VALUES (${module}, ${JSON.stringify(payload)}::jsonb, ${access.employee.id}, now())
-      ON CONFLICT (module_key) DO UPDATE SET payload = EXCLUDED.payload,
-        updated_by = EXCLUDED.updated_by, updated_at = now()
-      RETURNING module_key, payload, updated_at`;
-    await sql`INSERT INTO audit_events
-      (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
-      VALUES (${access.employee.id}, ${actorName}, 'BACKOFFICE_SETTINGS_SAVED',
-        'backoffice_settings', ${module}, jsonb_build_object('module', ${module}))`;
-    return res.status(200).json({ ok: true, module: rows[0].module_key, payload: rows[0].payload, updatedAt: rows[0].updated_at });
+    const result = await sql.transaction([
+      sql`INSERT INTO backoffice_settings (module_key, payload, updated_by, updated_at)
+        VALUES (${module}, ${JSON.stringify(payload)}::jsonb, ${access.employee.id}, now())
+        ON CONFLICT (module_key) DO UPDATE SET payload = EXCLUDED.payload,
+          updated_by = EXCLUDED.updated_by, updated_at = now()
+        RETURNING module_key, payload, updated_at`,
+      sql`INSERT INTO audit_events
+        (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
+        VALUES (${access.employee.id}, ${actorName}, 'BACKOFFICE_SETTINGS_SAVED',
+          'backoffice_settings', ${module}, jsonb_build_object('module', ${module}))`
+    ]);
+    const row = result[0][0];
+    return res.status(200).json({ ok: true, module: row.module_key, payload: row.payload, updatedAt: row.updated_at });
   } catch (error) {
     console.error("Genesis Back Office API error:", error?.message || "unknown error");
     return jsonError(res, 503, "Back Office settings service unavailable");
