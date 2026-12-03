@@ -3,7 +3,7 @@
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const cash=n=>"UGX "+Number(n||0).toLocaleString("en-UG");
-const S={employee:null,access:{},services:[],stylists:[],categories:[],orders:[],lines:[],session:null,settlement:null,mode:"pending"};
+const S={employee:null,access:{},services:[],stylists:[],categories:[],orders:[],lines:[],session:null,settlement:null,mode:"my"};
 async function api(url,body){
  const o={credentials:"same-origin",headers:{"Accept":"application/json"}};
  if(body){o.method="POST";o.headers["Content-Type"]="application/json";o.body=JSON.stringify(body);}
