@@ -32,7 +32,7 @@ async function show(id){
  const area={order:"orders",recall:"orders",settlement:"orders",reports:"reports",cashout:"cashier",backoffice:"backoffice",exit:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"orders",timecard:"cashier",cashierin:"cashier"}[id];
  if(area&&!can(area)){alert("Your account does not have access to "+id.toUpperCase()+".");return;}
  try{
-  if(["order","recall","settlement","reports","cashout","backoffice"].includes(id))await bootstrap();
+  if(["order","recall","settlement","reports","cashout"].includes(id))await bootstrap();
   if(id==="order"){
    if(S.session&&S.session.employee_id!==S.employee.id)throw Error("Another cashier session is open. Close it before starting a new shift.");
    if(!S.session)S.session=(await api("/api/pos",{action:"open-cashier"})).session;
@@ -55,7 +55,7 @@ async function show(id){
   if(id==="recall")renderRecall();
   if(id==="reports")await reports();
   if(id==="cashout")await cashout();
-  if(id==="backoffice")await backoffice();
+  // Back Office is mounted by backoffice-live.js when its section becomes active.
   updateMenuLocks();
  }catch(e){alert(e.message);updateMenuLocks();}
 }
@@ -279,8 +279,7 @@ function bind(){
  $("modifySettledOrder").onclick=()=>alert("Order editing is disabled until its audited server workflow is deployed.");
  $("settlementReceipt").onclick=()=>{if(S.settlement){lastOrder=S.settlement;$("receiptPrint").innerHTML=buildReceipt(lastOrder,Number(S.systemSettings?.receiptCopies||1));$("receiptModal").classList.add("open");}};
  $("printClose").onclick=()=>{document.body.classList.add("print-summary");window.onafterprint=()=>document.body.classList.remove("print-summary");window.print();};
- $("addService").onclick=async()=>{const name=$("serviceName").value.trim(),price=Number($("servicePrice").value);if(!name||!Number.isSafeInteger(price)||price<1){alert("Enter a service name and whole-number UGX price.");return;}try{await api("/api/pos",{action:"manage-service",name,categoryId:$("serviceCategory").value||null,price,promptForPrice:false,promptForQuantity:false,active:true});$("serviceName").value="";$("servicePrice").value="";await bootstrap();servicesRender();}catch(e){alert(e.message);}};
- $("addBarber").onclick=async()=>{const name=$("barberName").value.trim();if(!name)return;try{await api("/api/pos",{action:"manage-stylist",name,active:true});$("barberName").value="";await bootstrap();stylistsRender();}catch(e){alert(e.message);}};
+ // Legacy service/stylist forms were removed; Back Office owns these workflows now.
  document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>show(b.dataset.view));
 }
 let pendingPanel=null;
