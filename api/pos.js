@@ -322,6 +322,8 @@ module.exports = async function handler(req, res) {
       return res.status(201).json({ ok: true, order: rows[0] });
     }
     if (action === "add-payment") {
+      const activeSession = await sql`SELECT id FROM cashier_sessions WHERE status = 'open' AND employee_id = ${actor.id} LIMIT 1`;
+      if (!activeSession.length) return jsonError(res, 409, "Open your cashier session before taking payment");
       const { orderId, amount, tendered, method } = body;
       const reference = body.reference === undefined ? null : body.reference;
       if (typeof orderId !== "string" || !money(amount) || amount < 1 ||
