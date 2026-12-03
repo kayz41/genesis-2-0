@@ -42,7 +42,7 @@ module.exports = async function handler(req, res) {
       const firstName = cleanName(body.firstName), lastName = cleanName(body.lastName);
       const { role, pin } = body;
       const permissions = body.permissions === undefined ? {} : body.permissions;
-      if (!firstName || !lastName || !["cashier", "admin"].includes(role) || !validPin(pin))
+      if (!firstName || !lastName || !["cashier", "manager", "admin"].includes(role) || !validPin(pin))
         return jsonError(res, 400, "Provide first name, last name, role and a PIN of 1 to 4 digits");
       if (!permissions || typeof permissions !== "object" || Array.isArray(permissions) ||
           Object.keys(permissions).some(key => !ACCESS_AREAS.includes(key)) ||
@@ -90,7 +90,7 @@ module.exports = async function handler(req, res) {
       const { employeeId, role, active, permissions } = body;
       if (!employeeId) return jsonError(res, 400, "Employee is required");
       if (employeeId === actor.id) return jsonError(res, 400, "Use Change My PIN for your own account; your own role and permissions cannot be changed here");
-      if (role !== undefined && !["cashier", "admin"].includes(role)) return jsonError(res, 400, "Invalid role");
+      if (role !== undefined && !["cashier", "manager", "admin"].includes(role)) return jsonError(res, 400, "Invalid role");
       if (active !== undefined && typeof active !== "boolean") return jsonError(res, 400, "Invalid active state");
       if (permissions !== undefined && (!permissions || typeof permissions !== "object" || Array.isArray(permissions) ||
           Object.keys(permissions).some(key => !ACCESS_AREAS.includes(key)) ||
