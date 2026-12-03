@@ -53,7 +53,7 @@ It also specifies the setup modules, keyboard, store/station/printing/payment se
 - Test on a Preview deployment and non-production database before promoting.
 
 ## 7. Backup and deployment discipline
-- `backup/genesis-locked-baseline-2026-12-03` is a protected snapshot pointer to baseline commit `759bdb683639d7afede24d1de5fb6ddbd55168cd`.
+- `backup/genesis-locked-baseline-2026-12-03` is a separate backup branch pointing to baseline commit `759bdb683639d7afede24d1de5fb6ddbd55168cd`.
 - Work on a separate feature branch. Do not push unreviewed work to `main`.
 - Before any approved production release, record the commit, Preview test result, migration state and rollback point.
 - A complete source backup should be downloaded from GitHub as a ZIP archive (one file containing the repository). This Markdown file is the change-control record, not a substitute for the source archive or database backup.
