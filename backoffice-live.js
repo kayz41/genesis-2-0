@@ -179,7 +179,7 @@ async function render(){
  }catch(e){flash(e.message,true);content.innerHTML='<div class="bo-empty">Back Office could not load. Check your sign-in and Preview database connection, then retry.</div><button class="bo-btn" id="boRetry">RETRY</button>';const b=$("boRetry");if(b)b.onclick=()=>{state.bootstrap=null;render();};}
 }
 function bindGeneral(){
- root.querySelectorAll("[data-open-module]").forEach(b=>b.onclick=()=>openModule(b.dataset.openModule,b.dataset.mode));
+
  const form=$("storeProfileForm");
  if(form){
   const s=state.bootstrap?.settings||{};
@@ -193,7 +193,7 @@ async function openModule(module,mode){
   if(module==="categories"||module==="groups"||module==="services"||module==="staff"){await loadBase();}
   else await loadConfig(module);
   const content=$("boContent");content.innerHTML=moduleView(module);
-  bindModule(module);
+  bindModule(module);renderModuleBack();
  }catch(e){flash(e.message,true);}
 }
 function bindModule(module){
@@ -253,7 +253,7 @@ async function init(){
  const section=document.getElementById("backoffice");
  if(section){observer.observe(section,{attributes:true,attributeFilter:["class"]});if(section.classList.contains("active")){root.dataset.loaded="1";render();}}
  root.addEventListener("click",e=>{
-  const b=e.target.closest("[data-open-module]");if(b&&b.dataset.openModule){openModule(b.dataset.openModule);renderModuleBack();}
+  const b=e.target.closest("[data-open-module]");if(b&&b.dataset.openModule){openModule(b.dataset.openModule);}
  });
  const navObserver=new MutationObserver(()=>{const sec=document.getElementById("backoffice");if(sec?.classList.contains("active")){state.bootstrap=null;render().then(()=>renderModuleBack());}});
  observer.observe(root,{childList:true,subtree:true});
