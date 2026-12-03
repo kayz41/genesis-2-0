@@ -45,7 +45,13 @@ async function show(id){
    showPlaceholder(labels[id],descriptions[id]);updateMenuLocks();return;
   }
   view(id);
-  if(id==="order"){catalog();renderLines();}
+  if(id==="order"){
+   catalog();renderLines();
+   text("orderDate",new Date().toLocaleDateString());
+   text("ticketCashier",S.employee?S.employee.firstName+" "+S.employee.lastName:"—");
+   text("ticketCustomer","Walk-in");
+   text("orderCashier",S.session?"Session open · "+(S.employee?.firstName||""):"No open cashier session");
+  }
   if(id==="recall")renderRecall();
   if(id==="reports")await reports();
   if(id==="cashout")await cashout();
@@ -81,10 +87,29 @@ async function logout(){
  catch(e){alert(e.message);return;}
  S.employee=null;S.access={};S.session=null;S.orders=[];orders=[];sessionOpen=false;staff=null;top();show("login");
 }
+let selectedCategoryId=null;
 function catalog(){
- const host=$("addMen")?.parentElement;if(!host)return;
- host.innerHTML=S.services.length?S.services.map(s=>'<button class="servicebtn" data-service="'+esc(s.id)+'"><b>'+esc(s.name)+'</b><small>'+esc(s.category_name||"General")+'</small><strong>'+cash(s.price_ugx)+'</strong></button>').join(""):'<div class="empty">No active services. Add them in Back Office.</div>';
- host.querySelectorAll("[data-service]").forEach(b=>b.onclick=()=>addLineLive(b.dataset.service));
+ const groups=$("orderGroups"),services=$("orderServices"),emptyAction=$("catalogEmptyAction");
+ if(!groups||!services)return;
+ const ungrouped=S.services.some(s=>!s.category_id);
+ const categories=[...S.categories];
+ if(ungrouped)categories.push({id:"__general__",name:"General",sort_order:9999});
+ if(!categories.length){
+  groups.innerHTML='<div class="empty">No service groups configured yet.</div>';
+  services.innerHTML='<div class="empty">No services yet. Add them in Back Office &gt; Service Menu Setup.</div>';
+  if(emptyAction)emptyAction.hidden=false;
+  text("selectedGroupTitle","Services");
+  return;
+ }
+ if(!selectedCategoryId||!categories.some(c=>String(c.id)===String(selectedCategoryId)))selectedCategoryId=categories[0].id;
+ groups.innerHTML=categories.map(c=>'<button type="button" class="catalog-tile '+(String(c.id)===String(selectedCategoryId)?"selected":"")+'" data-category="'+esc(c.id)+'"><span class="catalog-picture">'+esc(String(c.name||"G").trim().charAt(0).toUpperCase())+'</span><span class="catalog-name">'+esc(c.name)+'</span></button>').join("");
+ groups.querySelectorAll("[data-category]").forEach(b=>b.onclick=()=>{selectedCategoryId=b.dataset.category;catalog();});
+ const selected=categories.find(c=>String(c.id)===String(selectedCategoryId));
+ text("selectedGroupTitle",selected?.name||"Services");
+ const list=S.services.filter(s=>selectedCategoryId==="__general__"?!s.category_id:String(s.category_id||"")===String(selectedCategoryId));
+ if(emptyAction)emptyAction.hidden=true;
+ services.innerHTML=list.length?list.map(s=>'<button type="button" class="catalog-tile service-tile" data-service="'+esc(s.id)+'"><span class="catalog-picture">✦</span><span class="catalog-name">'+esc(s.name)+'</span><span class="catalog-price">'+cash(s.price_ugx)+'</span></button>').join(""):'<div class="empty">No services in this group.</div>';
+ services.querySelectorAll("[data-service]").forEach(b=>b.onclick=()=>addLineLive(b.dataset.service));
 }
 function addLineLive(id){
  const s=S.services.find(x=>x.id===id);if(!s)return;
@@ -93,8 +118,8 @@ function addLineLive(id){
  S.lines.push({service:s.name,serviceId:s.id,price:p,qty:1,stylistId:S.stylists[0]?.id||null,barber:S.stylists[0]?.display_name||"Unassigned"});lines=S.lines;renderLines();
 }
 function renderLines(){
- const body=$("orderLines");if(!body)return;text("lineCount",S.lines.length+" active items");
- body.innerHTML=S.lines.length?S.lines.map((l,i)=>'<tr><td>'+esc(l.service)+'</td><td><select data-stylist="'+i+'">'+S.stylists.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===l.stylistId?"selected":"")+'>'+esc(s.display_name)+'</option>').join("")+'<option value="" '+(!l.stylistId?"selected":"")+'>Unassigned</option></select></td><td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn" data-down="'+i+'">−</button><input data-qty="'+i+'" type="number" min="1" max="100" value="'+l.qty+'" style="width:55px"><button class="btn" data-up="'+i+'">+</button></div></td><td>'+cash(l.price)+'</td><td>'+cash(l.price*l.qty)+'</td><td><button class="btn red" data-remove="'+i+'">REMOVE</button></td></tr>').join(""):'<tr><td colspan="6" class="empty">No services added yet.</td></tr>';
+ const body=$("orderLines");if(!body)return;text("lineCount",S.lines.length+" items");
+ body.innerHTML=S.lines.length?S.lines.map((l,i)=>'<tr><td><b>'+esc(l.service)+'</b><br><select data-stylist="'+i+'">'+S.stylists.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===l.stylistId?"selected":"")+'>'+esc(s.display_name)+'</option>').join("")+'<option value="" '+(!l.stylistId?"selected":"")+'>Unassigned</option></select></td><td><div class="row" style="gap:3px;flex-wrap:nowrap"><button class="btn" data-down="'+i+'" type="button">−</button><input data-qty="'+i+'" type="number" min="1" max="100" value="'+l.qty+'" style="width:42px"><button class="btn" data-up="'+i+'" type="button">+</button></div></td><td>'+cash(l.price)+'</td><td>'+cash(l.price*l.qty)+'</td><td><button class="btn red" data-remove="'+i+'" type="button">×</button></td></tr>').join(""):'<tr><td colspan="5" class="empty">Tap a service to start the ticket.</td></tr>';
  body.querySelectorAll("[data-stylist]").forEach(x=>x.onchange=()=>{const l=S.lines[+x.dataset.stylist];l.stylistId=x.value||null;l.barber=S.stylists.find(s=>s.id===l.stylistId)?.display_name||"Unassigned";});
  body.querySelectorAll("[data-qty]").forEach(x=>x.onchange=()=>{S.lines[+x.dataset.qty].qty=Math.max(1,Math.min(100,Number(x.value)||1));renderLines();});
  body.querySelectorAll("[data-up]").forEach(x=>x.onclick=()=>{const l=S.lines[+x.dataset.up];l.qty=Math.min(100,l.qty+1);renderLines();});
@@ -224,8 +249,18 @@ async function employeesRender(){
 function bind(){
  $("signIn").onclick=login;$("staffPin").maxLength=4;$("employee")?.closest(".field")?.classList.add("hide");
  $("staffPin").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.stopImmediatePropagation();login();}},true);
- $("saveNew").onclick=saveOrder;$("addMen").onclick=()=>{};$("addChild").onclick=()=>{};
- $("orderBackMain").onclick=()=>{if(S.lines.length&&!confirm("Leave Order Entry? Unsaved items will be cleared."))return;S.lines=[];lines=[];renderLines();show("main");};
+ $("saveNew").onclick=saveOrder;
+ const backOrder=()=>{if(S.lines.length&&!confirm("Leave Order Entry? Unsaved items will be cleared."))return;S.lines=[];lines=[];renderLines();show("main");};
+ $("orderBackMain").onclick=backOrder;
+ $("orderBackMainBottom").onclick=backOrder;
+ $("orderExit").onclick=backOrder;
+ $("openBackOfficeFromCatalog").onclick=()=>show("backoffice");
+ $("groupScrollUp").onclick=()=>$("orderGroups")?.scrollBy({top:-130,behavior:"smooth"});
+ $("groupScrollDown").onclick=()=>$("orderGroups")?.scrollBy({top:130,behavior:"smooth"});
+ $("serviceScrollUp").onclick=()=>$("orderServices")?.scrollBy({top:-180,behavior:"smooth"});
+ $("serviceScrollDown").onclick=()=>$("orderServices")?.scrollBy({top:180,behavior:"smooth"});
+ $("addonScrollLeft").onclick=()=>$("orderAddons")?.scrollBy({left:-160,behavior:"smooth"});
+ $("addonScrollRight").onclick=()=>$("orderAddons")?.scrollBy({left:160,behavior:"smooth"});
  
  document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>show(b.dataset.goto));
  $("showPendingOrders").onclick=()=>{S.mode="pending";recall();};$("showPaidOrders").onclick=()=>{S.mode="paid";recall();};$("recallSearch").oninput=recall;
