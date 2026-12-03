@@ -18,7 +18,10 @@ Existing authenticated endpoints remain the source for categories, services, sty
 The new `/api/backoffice` endpoint persists the additional module settings to `backoffice_settings`, checks the signed-in employee's `settings` permission on every request, and writes an audit event on every save.
 
 ## Database migration
-Apply `db/migrations/20261203_backoffice_settings.sql` to the isolated Neon Preview branch only, after verifying the branch identity and backup. Do not run this against Production.
+`db/migrations/20261203_backoffice_settings.sql` has been applied successfully to Neon branch `preview/genesis/backoffice-completion-2026-12-03` (`br-green-mouse-bc25in8v`) only. The new table was verified in that branch and starts with zero rows. Production was not changed.
+
+## Deployment
+The Back Office changes are deployed to a dedicated Preview branch. The latest build and authenticated Owner sign-in still need an end-to-end browser test.
 
 ## Verification still required
 - Apply the migration to the correct Preview branch.
@@ -27,4 +30,4 @@ Apply `db/migrations/20261203_backoffice_settings.sql` to the isolated Neon Prev
 - Verify audit events are created for each save.
 - Verify the POS catalogue sees service categories and services created in Back Office.
 
-The connected Neon account currently exposes a project named `neon-camel-diamond`, not an identifiable Project Genesis database. Therefore this migration has not been applied and no Neon data has been changed by this commit.
+Vercel Preview now has a branch-specific `GENESIS_DATABASE_URL` pointing to the isolated Neon Preview branch. The existing Preview-only PIN fingerprint key is shared across Preview branches so existing PIN fingerprints remain verifiable; the Production HMAC key is separate. No secret values are stored in source control or exposed to the browser.
