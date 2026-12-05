@@ -55,7 +55,7 @@ module.exports = async function handler(req, res) {
           RETURNING id, first_name, last_name, role, active, is_owner, permissions`,
         sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, details)
           VALUES (${actor.id}, ${actorName}, 'EMPLOYEE_CREATED_AND_PIN_ASSIGNED', 'employee',
-            jsonb_build_object('firstName', ${firstName}, 'lastName', ${lastName}, 'role', ${role}))`
+            jsonb_build_object('firstName', ${firstName}::text, 'lastName', ${lastName}::text, 'role', ${role}::text))`
       ]);
       return res.status(201).json({ ok: true, employee: result[0][0] });
     }
