@@ -55,7 +55,7 @@ module.exports = async function handler(req, res) {
           RETURNING id, first_name, last_name, role, active, is_owner, permissions`,
         sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, details)
           VALUES (${actor.id}, ${actorName}, 'EMPLOYEE_CREATED_AND_PIN_ASSIGNED', 'employee',
-            jsonb_build_object('firstName', ${firstName}, 'lastName', ${lastName}, 'role', ${role}))`
+            jsonb_build_object('firstName', ${firstName}::text, 'lastName', ${lastName}::text, 'role', ${role}::text))`
       ]);
       return res.status(201).json({ ok: true, employee: result[0][0] });
     }
@@ -100,8 +100,8 @@ module.exports = async function handler(req, res) {
       if (!target.length) return jsonError(res, 404, "Employee not found");
       if (target[0].is_owner && !actor.is_owner) return jsonError(res, 403, "Only the primary owner can edit the owner account");
       const result = await sql.transaction([
-        sql`UPDATE employees SET role = COALESCE(${role ?? null}, role),
-          active = COALESCE(${active ?? null}, active),
+        sql`UPDATE employees SET role = COALESCE(${role ?? null}::text, role),
+          active = COALESCE(${active ?? null}::boolean, active),
           permissions = COALESCE(${permissions === undefined ? null : JSON.stringify(permissions)}::jsonb, permissions),
           updated_at = now() WHERE id = ${employeeId}
           RETURNING id, first_name, last_name, role, active, is_owner, permissions`,
