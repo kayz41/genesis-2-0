@@ -47,7 +47,7 @@ module.exports = async function handler(req, res) {
       }
       if (action === "bootstrap" || action === "services") {
         const [services, stylists, settings, session, categories, systemSettings] = await Promise.all([
-          sql`SELECT s.id, s.name, s.price_ugx, s.prompt_for_price, s.prompt_for_quantity,
+          sql`SELECT s.id, s.name, s.description, s.price_ugx, s.prompt_for_price, s.prompt_for_quantity,
               s.category_id, c.name AS category_name
             FROM services s LEFT JOIN service_categories c ON c.id = s.category_id
             WHERE s.active = true ORDER BY c.sort_order, c.name, s.name`,
@@ -55,7 +55,9 @@ module.exports = async function handler(req, res) {
           sql`SELECT salon_name, address, city, region, phone_number FROM salon_settings WHERE singleton = true LIMIT 1`,
           sql`SELECT id, employee_id, employee_name_snapshot, started_at
             FROM cashier_sessions WHERE status = 'open' LIMIT 1`,
-          sql`SELECT id, name, sort_order FROM service_categories WHERE active = true ORDER BY sort_order, name`,
+          sql`SELECT c.id, c.name, c.sort_order,
+              (SELECT count(*)::int FROM services s WHERE s.category_id = c.id) AS service_count
+            FROM service_categories c WHERE c.active = true ORDER BY c.sort_order, c.name`,
           sql`SELECT settings FROM system_settings WHERE singleton = true LIMIT 1`
         ]);
         return res.status(200).json({ ok: true, services, stylists, settings: settings[0] || null,
@@ -438,32 +440,60 @@ module.exports = async function handler(req, res) {
     }
     if (action === "manage-category") {
       const { id, name, active = true, sortOrder = 0 } = body;
-      if (typeof name !== "string" || !name.trim() || typeof active !== "boolean" ||
-          !Number.isInteger(sortOrder) || sortOrder < 0) return jsonError(res, 400, "Enter a valid service category");
+      if (typeof name !== "string" || !name.trim() || name.trim().length > 80 ||
+          typeof active !== "boolean" || !Number.isInteger(sortOrder) || sortOrder < 0) {
+        return jsonError(res, 400, "Enter a valid service category");
+      }
+      if (id && !active) {
+        const assigned = await sql`SELECT count(*)::int AS count FROM services WHERE category_id = ${id}`;
+        if (assigned[0]?.count > 0 && !Object.prototype.hasOwnProperty.call(body, "reassignToCategoryId")) {
+          return jsonError(res, 409, "This category still has services. Choose another category or General before deactivating it.");
+        }
+        const destination = body.reassignToCategoryId || null;
+        if (destination === id) return jsonError(res, 400, "Choose a different destination category");
+        if (destination) {
+          const target = await sql`SELECT id FROM service_categories WHERE id = ${destination} AND active = true LIMIT 1`;
+          if (!target.length) return jsonError(res, 400, "The destination category is unavailable");
+        }
+        await sql`UPDATE services SET category_id = ${destination}, updated_at = now() WHERE category_id = ${id}`;
+      }
       const rows = id
         ? await sql`UPDATE service_categories SET name = ${name.trim()}, active = ${active},
             sort_order = ${sortOrder}, updated_at = now() WHERE id = ${id} RETURNING id, name, sort_order, active`
         : await sql`INSERT INTO service_categories (name, active, sort_order)
             VALUES (${name.trim()}, ${active}, ${sortOrder}) RETURNING id, name, sort_order, active`;
       if (!rows.length) return jsonError(res, 404, "Category not found");
-      await audit(sql, actor, id ? "SERVICE_CATEGORY_UPDATED" : "SERVICE_CATEGORY_CREATED", "service_category", rows[0].id);
+      await audit(sql, actor, id ? (active ? "SERVICE_CATEGORY_UPDATED" : "SERVICE_CATEGORY_DEACTIVATED") : "SERVICE_CATEGORY_CREATED",
+        "service_category", rows[0].id, { reassignedTo: body.reassignToCategoryId ?? null });
       return res.status(id ? 200 : 201).json({ ok: true, category: rows[0] });
     }
     if (action === "manage-service") {
-      const { id, name, categoryId, price, promptForPrice = false, promptForQuantity = false, active = true } = body;
-      if (typeof name !== "string" || !name.trim() || !money(price) ||
-          typeof promptForPrice !== "boolean" || typeof promptForQuantity !== "boolean" || typeof active !== "boolean" ||
-          (!price && !promptForPrice)) return jsonError(res, 400, "Enter valid service details");
+      const { id, name, categoryId, price, description = "", promptForPrice = false,
+        promptForQuantity = false, active = true } = body;
+      if (typeof name !== "string" || !name.trim() || name.trim().length > 120 || !money(price) ||
+          typeof description !== "string" || description.length > 1000 ||
+          typeof promptForPrice !== "boolean" || typeof promptForQuantity !== "boolean" ||
+          typeof active !== "boolean" || (!price && !promptForPrice)) {
+        return jsonError(res, 400, "Enter valid service details");
+      }
+      if (categoryId) {
+        const category = await sql`SELECT id FROM service_categories WHERE id = ${categoryId} AND active = true LIMIT 1`;
+        if (!category.length) return jsonError(res, 400, "Choose an active service category");
+      }
       const rows = id
         ? await sql`UPDATE services SET name = ${name.trim()}, category_id = ${categoryId || null},
-            price_ugx = ${price}, prompt_for_price = ${promptForPrice},
-            prompt_for_quantity = ${promptForQuantity}, active = ${active}, updated_at = now()
-            WHERE id = ${id} RETURNING id, name, price_ugx, active`
-        : await sql`INSERT INTO services (name, category_id, price_ugx, prompt_for_price, prompt_for_quantity, active)
-            VALUES (${name.trim()}, ${categoryId || null}, ${price}, ${promptForPrice}, ${promptForQuantity}, ${active})
-            RETURNING id, name, price_ugx, active`;
+            description = ${description.trim() || null}, price_ugx = ${price},
+            prompt_for_price = ${promptForPrice}, prompt_for_quantity = ${promptForQuantity},
+            active = ${active}, updated_at = now()
+            WHERE id = ${id} RETURNING id, name, description, price_ugx, active`
+        : await sql`INSERT INTO services
+            (name, category_id, description, price_ugx, prompt_for_price, prompt_for_quantity, active)
+            VALUES (${name.trim()}, ${categoryId || null}, ${description.trim() || null}, ${price},
+              ${promptForPrice}, ${promptForQuantity}, ${active})
+            RETURNING id, name, description, price_ugx, active`;
       if (!rows.length) return jsonError(res, 404, "Service not found");
-      await audit(sql, actor, id ? "SERVICE_UPDATED" : "SERVICE_CREATED", "service", rows[0].id);
+      await audit(sql, actor, id ? "SERVICE_UPDATED" : "SERVICE_CREATED", "service", rows[0].id,
+        { categoryId: categoryId || null, hasDescription: !!description.trim() });
       return res.status(id ? 200 : 201).json({ ok: true, service: rows[0] });
     }
     if (action === "manage-stylist") {
