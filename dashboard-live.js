@@ -2,7 +2,7 @@
 "use strict";
 const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let state={data:null,period:"week",start:"",end:"",timer:null,offline:false};
+let state={data:null,period:"week",start:"",end:"",timer:null,offline:false,refreshing:false,idleTimer:null,lastTouch:0,locked:true};
 const money=n=>(state.data?.currency||"UGX")+" "+Number(n||0).toLocaleString("en-UG");
 const dateText=v=>v?new Date(v).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not recorded";
 async function request(url){
@@ -27,7 +27,7 @@ function changeLabel(id,value){
 }
 function renderKpis(d){
  const s=d.summary;
- $("#gross").textContent=money(s.grossSales);$("#orders").textContent=Number(s.orderCount||0).toLocaleString();
+ $("#gross").textContent=money(s.grossSales);$("#orders").textContent=Number(s.ordersRecorded??s.orderCount??0).toLocaleString();
  $("#average").textContent=money(s.averageOrderValue);
  changeLabel("gross-change",s.previousGrossSales>0?Number(s.changePercent):null);
  const orderChange=s.previousOrderCount>0?((s.orderCount-s.previousOrderCount)/s.previousOrderCount)*100:null;
@@ -57,7 +57,7 @@ function renderServices(d){
  const ring=$("#overview .ring");if(ring){let p=0;const colors=["var(--gold)","var(--blue)","var(--green)"];const stops=rows.slice(0,5).map((x,i)=>{const start=p;p+=total?Number(x.sales)/total*100:0;return colors[i%3]+" "+start+"% "+p+"%";});ring.style.background=stops.length?"conic-gradient("+stops.join(",")+")":"#292d35";}
 }
 function renderStaff(d){
- const rows=d.staff||[],total=rows.reduce((n,x)=>n+Number(x.sales),0);
+ const sales=d.staff||[],rows=(d.stylists||[]).map(st=>{const sale=sales.find(x=>String(x.name).toLowerCase()===String(st.name).toLowerCase());return sale||{name:st.name,orders:0,services:0,sales:0};});for(const sale of sales){if(!rows.some(x=>x.name===sale.name))rows.push(sale);}const total=rows.reduce((n,x)=>n+Number(x.sales),0);
  const html=rows.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+Number(x.orders)+'</td><td>'+Number(x.services)+'</td><td>'+money(x.sales)+'</td><td>'+(total?(Number(x.sales)/total*100).toFixed(1):"0.0")+'%</td></tr>').join("");
  $("#team-rows").innerHTML=html||'<tr><td colspan="5">No staff sales yet</td></tr>';
  $("#top-staff").innerHTML=rows.length?rows.slice(0,5).map(x=>'<div class="barrow"><span class="name">'+esc(x.name)+'</span><div class="track"><div class="fill" style="width:'+(total?Number(x.sales)/total*100:0)+'%"></div></div><b>'+money(x.sales)+'</b></div>').join(""):'<div class="sub">No staff sales yet</div>';
@@ -86,7 +86,7 @@ function renderObservations(d){
 }
 function renderRecent(d){
  const rows=d.recentOrders||[];
- $("#recent").innerHTML=rows.filter(x=>x.status==="settled").map(x=>'<tr><td>'+esc(x.order_number)+'</td><td>'+esc(new Date(x.occurred_at).toLocaleTimeString())+'</td><td>'+esc(x.staff||"Unassigned")+'</td><td>'+esc(x.services||"—")+'</td><td>'+esc(x.payment_summary||"—")+'</td><td>'+money(x.total_ugx)+'</td><td><span class="status">SETTLED</span></td></tr>').join("")||'<tr><td colspan="7">No sales recorded yet</td></tr>';
+ $("#recent").innerHTML=rows.map(x=>'<tr><td>'+esc(x.order_number)+'</td><td>'+esc(new Date(x.occurred_at).toLocaleTimeString())+'</td><td>'+esc(x.staff||"Unassigned")+'</td><td>'+esc(x.services||"—")+'</td><td>'+esc(x.payment_summary||"—")+'</td><td>'+money(x.total_ugx)+'</td><td><span class="status">'+esc(String(x.status||"pending").toUpperCase())+'</span></td></tr>').join("")||'<tr><td colspan="7">No sales recorded yet</td></tr>';
 }
 function renderOperations(d){
  const o=d.operations,session=o.cashierSession;
@@ -111,8 +111,11 @@ function query(){
  return params.toString();
 }
 async function refresh(){
+ if(state.refreshing||state.locked||document.visibilityState==="hidden")return;
+ state.refreshing=true;
  try{const d=await request("/api/owner-dashboard?"+query());render(d);state.offline=false;setLive(true);}
- catch(e){if(e.message==="Access denied")return;state.offline=true;setLive(false);}
+ catch(e){if(e.status===401){lockDashboard("Your dashboard session expired. Enter your PIN again.");return;}state.offline=true;setLive(false);}
+ finally{state.refreshing=false;}
 }
 function exportReport(){const a=document.createElement("a");a.href="/api/owner-dashboard?"+query()+"&export=csv";a.download="genesis-owner-report.csv";document.body.appendChild(a);a.click();a.remove();}
 function bindDashboard(){
@@ -151,7 +154,10 @@ function bindDashboard(){
   document.querySelectorAll("#logs tr").forEach(row=>row.style.display=row.textContent.toLowerCase().includes(event.target.value.toLowerCase())?"":"none");
  });
 }
+function clearTimers(){if(state.timer){clearInterval(state.timer);state.timer=null;}if(state.idleTimer){clearTimeout(state.idleTimer);state.idleTimer=null;}}
+async function logoutDashboard(){try{await fetch("/api/dashboard-auth",{method:"POST",credentials:"same-origin",keepalive:true,headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"logout"})});}catch{}}
 function showOwnerLogin(message){
+ clearTimers();state.locked=true;state.employee=null;
  const overlay=$("#owner-auth"),form=$("#owner-auth-form"),pin=$("#owner-pin"),error=$("#owner-auth-error"),shell=$(".shell");
  if(shell)shell.style.visibility="hidden";overlay.hidden=false;error.textContent=message||"";pin.value="";pin.focus();
  form.onsubmit=async e=>{
@@ -159,22 +165,23 @@ function showOwnerLogin(message){
   if(!/^[0-9]{1,4}$/.test(value)){error.textContent="Enter your 1 to 4 digit PIN.";return;}
   const submit=$("#owner-auth-submit");submit.disabled=true;submit.textContent="VERIFYING…";
   try{
-   const login=await fetch("/api/auth",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({action:"login",pin:value})});
-   const data=await login.json();if(!login.ok||!data.ok)throw Error(data.error||"PIN not recognized.");
-   const access=await request("/api/access");
-   if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){await fetch("/api/auth",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"logout"})});throw Error("This account does not have Owner Dashboard access.");}
-   state.employee=access.employee;overlay.hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();if(!state.timer)state.timer=setInterval(refresh,15000);
+   const r=await fetch("/api/dashboard-auth",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({action:"login",pin:value})});
+   const data=await r.json();if(!r.ok||!data.ok)throw Error(data.error||"PIN not recognized.");
+   state.employee=data.employee;state.locked=false;overlay.hidden=true;if(shell)shell.style.visibility="visible";
+   bindDashboard();await refresh();state.timer=setInterval(refresh,1000);armIdleTimer();touchDashboard(true);
   }catch(err){error.textContent=err.message||"Unable to sign in.";pin.value="";pin.focus();}
   finally{submit.disabled=false;submit.textContent="OPEN LIVE DASHBOARD";}
  };
 }
+function armIdleTimer(){if(state.idleTimer)clearTimeout(state.idleTimer);state.idleTimer=setTimeout(async()=>{await logoutDashboard();showOwnerLogin("Automatically signed out after 20 minutes of inactivity.");},20*60*1000);}
+function touchDashboard(force=false){if(state.locked)return;armIdleTimer();const now=Date.now();if(!force&&now-state.lastTouch<60000)return;state.lastTouch=now;fetch("/api/dashboard-auth",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"activity"})}).catch(()=>{});}
+function lockDashboard(message){if(state.locked)return;logoutDashboard();showOwnerLogin(message||"Dashboard locked. Enter your PIN to continue.");}
 async function start(){
- const shell=$(".shell");if(shell)shell.style.visibility="hidden";
- try{
-  const me=await request("/api/auth");const access=await request("/api/access");
-  if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){showOwnerLogin("This account does not have Owner Dashboard access.");return;}
-  state.employee=me.employee;$("#owner-auth").hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();state.timer=setInterval(refresh,15000);
- }catch(e){if(e.status===401||e.message==="Authentication required"){showOwnerLogin("");return;}showOwnerLogin(e.message||"Dashboard unavailable. Please sign in again.");}
+ const shell=$(".shell");if(shell)shell.style.visibility="hidden";showOwnerLogin("");
+ ["pointerdown","keydown","touchstart","click","scroll"].forEach(name=>document.addEventListener(name,()=>touchDashboard(),{passive:true}));
+ window.addEventListener("pagehide",()=>{if(!state.locked)logoutDashboard();});
+ window.addEventListener("pageshow",event=>{if(event.persisted)showOwnerLogin("Enter your PIN to reopen the dashboard.");});
+ document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&!state.locked)refresh();});
 }
 start();
 })();
