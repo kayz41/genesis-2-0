@@ -1,5 +1,5 @@
 "use strict";
-const { getSql, requireEmployee, effectivePermissions, jsonError } = require("./_lib/security");
+const { getSql, requireEmployee, effectivePermissions, jsonError, DASHBOARD_SESSION_COOKIE } = require("./_lib/security");
 
 const DAY = 86400000;
 function parseDate(value) {
@@ -60,7 +60,7 @@ module.exports = async function handler(req, res) {
   if (req.method !== "GET") { res.setHeader("Allow", "GET"); return jsonError(res, 405, "Method not allowed"); }
   try {
     const sql = getSql();
-    const employee = await requireEmployee(req, sql);
+    const employee = await requireEmployee(req, sql, DASHBOARD_SESSION_COOKIE);
     if (!employee) return jsonError(res, 401, "Sign-in required");
     const permissions = effectivePermissions(employee);
     if (!(employee.is_owner || employee.role === "admin" || (employee.role === "manager" && permissions.reports === true)))
@@ -78,7 +78,7 @@ module.exports = async function handler(req, res) {
     const from = iso(p.start), to = iso(p.end), prevFrom = iso(p.previousStart), prevTo = iso(p.previousEnd);
 
     const [summaryRows, previousRows, salesRows, services, staff, payments, sessionRows, lastOrderRows,
-      voidRows, activity, alerts, recentOrders] = await Promise.all([
+      voidRows, activity, alerts, recentOrders, allOrderRows, stylistRows] = await Promise.all([
       sql`SELECT COALESCE(sum(o.total_ugx),0)::bigint AS gross_sales,
           count(*)::int AS order_count,
           CASE WHEN count(*)=0 THEN 0 ELSE round(sum(o.total_ugx)::numeric/count(*)) END::bigint AS average_order_value
@@ -130,7 +130,9 @@ module.exports = async function handler(req, res) {
           COALESCE(string_agg(DISTINCT i.stylist_name_snapshot, ', '), 'Unassigned') AS staff
         FROM orders o LEFT JOIN order_items i ON i.order_id=o.id
         WHERE o.occurred_at >= ${from}::timestamptz AND o.occurred_at < ${to}::timestamptz
-        GROUP BY o.id ORDER BY o.occurred_at DESC LIMIT 100`
+        GROUP BY o.id ORDER BY o.occurred_at DESC LIMIT 100`,
+      sql`SELECT count(*)::int AS total FROM orders WHERE occurred_at >= ${from}::timestamptz AND occurred_at < ${to}::timestamptz`,
+      sql`SELECT display_name AS name FROM stylists WHERE active = true ORDER BY display_name`
     ]);
 
     const summary = summaryRows[0] || { gross_sales: 0, order_count: 0, average_order_value: 0 };
@@ -150,11 +152,11 @@ module.exports = async function handler(req, res) {
     const result = {
       ok: true, generatedAt: new Date().toISOString(), period: { type: p.type, start: from, end: to },
       timezone, currency,
-      summary: { grossSales: currentTotal, orderCount: num(summary.order_count),
+      summary: { grossSales: currentTotal, orderCount: num(summary.order_count), ordersRecorded: num(allOrderRows[0]?.total),
         averageOrderValue: num(summary.average_order_value), previousGrossSales: previousTotal,
         previousOrderCount: num(previous.order_count), changePercent: pct,
         cashierSession: sessionRows[0] || null },
-      sales: salesRows, services, staff, payments, activity, alerts, recentOrders, operations: ops,
+      sales: salesRows, services, staff, stylists: stylistRows, payments, activity, alerts, recentOrders, operations: ops,
       exportOrders: null
     };
     if (req.query.export === "csv") {
