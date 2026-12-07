@@ -32,7 +32,7 @@ module.exports = async function handler(req, res) {
     if (req.method === "GET") {
       const action = String(req.query?.action || "bootstrap");
       const area = action === "reports" ? "reports" : action === "audit" ? "audit" :
-        action === "cashier-summary" ? "cashier" :
+        action === "cashier-summary" || action === "timecard" ? "cashier" :
         action === "services" ? "services" : action === "stylists" ? "stylists" : "orders";
       let actor;
       if (action === "bootstrap") {
@@ -60,6 +60,20 @@ module.exports = async function handler(req, res) {
         ]);
         return res.status(200).json({ ok: true, services, stylists, settings: settings[0] || null,
           cashierSession: session[0] || null, categories, systemSettings: systemSettings[0]?.settings || null });
+      }
+      if (action === "timecard") {
+        const [mine, team] = await Promise.all([
+          sql`SELECT id, employee_id, clock_in_at, clock_out_at FROM time_cards
+            WHERE employee_id = ${actor.id} AND clock_out_at IS NULL ORDER BY clock_in_at DESC LIMIT 1`,
+          (actor.is_owner || actor.role === "admin")
+            ? sql`SELECT e.id, e.first_name, e.last_name, e.role, t.clock_in_at, t.clock_out_at
+              FROM employees e LEFT JOIN LATERAL (
+                SELECT clock_in_at, clock_out_at FROM time_cards WHERE employee_id = e.id
+                ORDER BY clock_in_at DESC LIMIT 1
+              ) t ON true WHERE e.active = true ORDER BY e.first_name, e.last_name`
+            : Promise.resolve([])
+        ]);
+        return res.status(200).json({ ok: true, current: mine[0] || null, team });
       }
       if (action === "orders") {
         const limit = Math.min(200, Math.max(1, Number(req.query?.limit) || 50));
@@ -136,10 +150,26 @@ module.exports = async function handler(req, res) {
       action === "manage-stylist" ? "stylists" :
       action === "update-settings" || action === "update-system-settings" ? "settings" :
       action === "void-order" ? "void" :
-      action === "open-cashier" || action === "close-cashier" ? "cashier" : "orders";
+      action === "open-cashier" || action === "close-cashier" || action === "timecard-clock-in" || action === "timecard-clock-out" ? "cashier" : "orders";
     const actor = await gate(req, res, sql, area);
     if (!actor) return;
 
+    if (action === "timecard-clock-in") {
+      const rows = await sql`INSERT INTO time_cards (employee_id) VALUES (${actor.id})
+        ON CONFLICT (employee_id) WHERE clock_out_at IS NULL DO NOTHING
+        RETURNING id, employee_id, clock_in_at, clock_out_at`;
+      if (!rows.length) return jsonError(res, 409, "You are already clocked in");
+      await audit(sql, actor, "TIME_CARD_CLOCKED_IN", "time_card", rows[0].id);
+      return res.status(201).json({ ok: true, timeCard: rows[0] });
+    }
+    if (action === "timecard-clock-out") {
+      const rows = await sql`UPDATE time_cards SET clock_out_at = now(), updated_at = now()
+        WHERE employee_id = ${actor.id} AND clock_out_at IS NULL
+        RETURNING id, employee_id, clock_in_at, clock_out_at`;
+      if (!rows.length) return jsonError(res, 409, "You are not currently clocked in");
+      await audit(sql, actor, "TIME_CARD_CLOCKED_OUT", "time_card", rows[0].id);
+      return res.status(200).json({ ok: true, timeCard: rows[0] });
+    }
     if (action === "open-cashier") {
       const existing = await sql`SELECT id, employee_id, employee_name_snapshot, started_at
         FROM cashier_sessions WHERE status = 'open' LIMIT 1`;
