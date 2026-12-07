@@ -3,7 +3,7 @@
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const cash=n=>"UGX "+Number(n||0).toLocaleString("en-UG");
-const S={employee:null,access:{},services:[],stylists:[],categories:[],orders:[],lines:[],session:null,settlement:null,mode:"pending"};
+const S={employee:null,access:{},services:[],stylists:[],categories:[],orders:[],lines:[],session:null,settlement:null,mode:"pending",ticket:{discount:0,surcharge:0,noTax:false,notes:"",chairRoom:"",customerName:"Walk-in",selectedLine:-1,retail:false}};
 async function api(url,body){
  const o={credentials:"same-origin",headers:{"Accept":"application/json"}};
  if(body){o.method="POST";o.headers["Content-Type"]="application/json";o.body=JSON.stringify(body);}
@@ -13,7 +13,7 @@ async function api(url,body){
 function text(id,v){if($(id))$(id).textContent=v??"";}
 function can(a){return !!S.access[a]||!!S.employee?.isOwner||S.employee?.role==="admin";}
 function top(){text("topStaff",S.employee?S.employee.firstName+" "+S.employee.lastName+" · "+S.employee.role.toUpperCase():"Not signed in");}
-function legacyOrder(o){return {dbId:o.id,id:o.order_number,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",reference:o.payment_reference||"",sessionId:o.cashier_session_id,lines:(o.items||[]).map(i=>({itemId:i.id,service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
+function legacyOrder(o){return {dbId:o.id,id:o.order_number,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),subtotal:Number(o.subtotal_ugx??o.total_ugx),discount:Number(o.discount_ugx||0),surcharge:Number(o.surcharge_ugx||0),noTax:!!o.no_tax,notes:o.notes||"",chairRoom:o.chair_room||"",customer:o.customer_name_snapshot||"Walk-in",amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",reference:o.payment_reference||"",sessionId:o.cashier_session_id,lines:(o.items||[]).map(i=>({itemId:i.id,service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
 async function bootstrap(){const b=await api("/api/pos?action=bootstrap");S.services=b.services||[];S.stylists=b.stylists||[];S.categories=b.categories||[];S.session=b.cashierSession||null;S.settings=b.settings||null;S.systemSettings=b.systemSettings||null;document.documentElement.style.setProperty("--receipt-width",(S.systemSettings?.paperWidthMm||80)+"mm");barbers=S.stylists.map(x=>x.display_name);services=S.services.map(x=>({id:x.id,name:x.name,category:x.category_name||"General",price:Number(x.price_ugx)}));}
 async function ordersLoad(){const b=await api("/api/pos?action=orders&limit=200");S.orders=(b.orders||[]).map(legacyOrder);orders=S.orders;}
 function main(){
@@ -88,34 +88,99 @@ async function logout(){
  catch(e){alert(e.message);return;}
  S.employee=null;S.access={};S.session=null;S.orders=[];orders=[];sessionOpen=false;staff=null;top();show("login");
 }
+let activeCategoryId=null;
+function ticketReset(){S.ticket={discount:0,surcharge:0,noTax:false,notes:"",chairRoom:"",customerName:"Walk-in",selectedLine:-1,retail:false};}
 function catalog(){
- const host=$("addMen")?.parentElement;if(!host)return;
- host.innerHTML=S.services.length?S.services.map(s=>'<button class="servicebtn" data-service="'+esc(s.id)+'"><b>'+esc(s.name)+'</b><small>'+esc(s.category_name||"General")+'</small><strong>'+cash(s.price_ugx)+'</strong></button>').join(""):'<div class="empty">No active services. Add them in Back Office.</div>';
- host.querySelectorAll("[data-service]").forEach(b=>b.onclick=()=>addLineLive(b.dataset.service));
+ const categories=S.categories.length?S.categories:[...new Map(S.services.map(s=>[s.category_id||s.category_name,{id:s.category_id||s.category_name,name:s.category_name||"General"}])).values()];
+ if(activeCategoryId===null&&categories.length)activeCategoryId=categories[0].id;
+ const host=$("menuCategories");if(host)host.innerHTML=categories.length?categories.map(c=>'<button class="gm-category '+(String(c.id)===String(activeCategoryId)?"active":"")+'" data-category="'+esc(c.id)+'"><b>'+esc((c.name||"").slice(0,1).toUpperCase())+'</b><span>'+esc(c.name)+'</span></button>').join(""):'<div class="gm-empty">No service groups configured. Add categories and services in Back Office.</div>';
+ host?.querySelectorAll("[data-category]").forEach(b=>b.onclick=()=>{activeCategoryId=b.dataset.category;S.ticket.retail=false;catalog();});
+ const title=categories.find(c=>String(c.id)===String(activeCategoryId))?.name||(S.ticket.retail?"RETAIL ITEMS":"SERVICES");
+ text("activeCategoryTitle",S.ticket.retail?"RETAIL ITEMS":String(title||"SERVICES").toUpperCase());
+ const filtered=S.ticket.retail?[]:S.services.filter(s=>String(s.category_id||s.category_name||"General")===String(activeCategoryId));
+ text("serviceCount",filtered.length+" items");
+ const serviceHost=$("menuServices");
+ if(serviceHost)serviceHost.innerHTML=filtered.length?filtered.map(s=>'<button class="gm-service" data-service="'+esc(s.id)+'"><span>'+esc(s.name)+'</span><small>'+cash(s.price_ugx)+(s.prompt_for_price?" · price on entry":"")+'</small></button>').join(""):'<div class="gm-empty">'+(S.ticket.retail?"No retail products are configured yet. Retail catalogue setup is not part of this Menu change.":"No services in this group. Add services in Back Office; no sample items are shown.")+'</div>';
+ serviceHost?.querySelectorAll("[data-service]").forEach(b=>b.onclick=()=>addLineLive(b.dataset.service));
+ text("menuDate",new Date().toLocaleDateString());
 }
 function addLineLive(id){
  const s=S.services.find(x=>x.id===id);if(!s)return;
  const p=s.prompt_for_price?Number(prompt("Enter price in UGX for "+s.name,"")):Number(s.price_ugx);
  if(!Number.isSafeInteger(p)||p<1){alert("Enter a valid whole-number UGX price.");return;}
- S.lines.push({service:s.name,serviceId:s.id,price:p,qty:1,stylistId:S.stylists[0]?.id||null,barber:S.stylists[0]?.display_name||"Unassigned"});lines=S.lines;renderLines();
+ S.lines.push({service:s.name,serviceId:s.id,manualName:null,price:p,qty:1,stylistId:S.stylists[0]?.id||null,barber:S.stylists[0]?.display_name||"Unassigned"});S.ticket.selectedLine=S.lines.length-1;lines=S.lines;renderLines();
 }
 function renderLines(){
- const body=$("orderLines");if(!body)return;text("lineCount",S.lines.length+" active items");
- body.innerHTML=S.lines.length?S.lines.map((l,i)=>'<tr><td>'+esc(l.service)+'</td><td><select data-stylist="'+i+'">'+S.stylists.map(s=>'<option value="'+esc(s.id)+'" '+(s.id===l.stylistId?"selected":"")+'>'+esc(s.display_name)+'</option>').join("")+'<option value="" '+(!l.stylistId?"selected":"")+'>Unassigned</option></select></td><td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn" data-down="'+i+'">−</button><input data-qty="'+i+'" type="number" min="1" max="100" value="'+l.qty+'" style="width:55px"><button class="btn" data-up="'+i+'">+</button></div></td><td>'+cash(l.price)+'</td><td>'+cash(l.price*l.qty)+'</td><td><button class="btn red" data-remove="'+i+'">REMOVE</button></td></tr>').join(""):'<tr><td colspan="6" class="empty">No services added yet.</td></tr>';
- body.querySelectorAll("[data-stylist]").forEach(x=>x.onchange=()=>{const l=S.lines[+x.dataset.stylist];l.stylistId=x.value||null;l.barber=S.stylists.find(s=>s.id===l.stylistId)?.display_name||"Unassigned";});
- body.querySelectorAll("[data-qty]").forEach(x=>x.onchange=()=>{S.lines[+x.dataset.qty].qty=Math.max(1,Math.min(100,Number(x.value)||1));renderLines();});
- body.querySelectorAll("[data-up]").forEach(x=>x.onclick=()=>{const l=S.lines[+x.dataset.up];l.qty=Math.min(100,l.qty+1);renderLines();});
- body.querySelectorAll("[data-down]").forEach(x=>x.onclick=()=>{const l=S.lines[+x.dataset.down];l.qty=Math.max(1,l.qty-1);renderLines();});
- body.querySelectorAll("[data-remove]").forEach(x=>x.onclick=()=>{S.lines.splice(+x.dataset.remove,1);renderLines();});
- const total=S.lines.reduce((n,l)=>n+l.price*l.qty,0);text("subtotal",cash(total));text("total",cash(total));lines=S.lines;
+ const body=$("orderLines");if(!body)return;
+ body.innerHTML=S.lines.length?S.lines.map((l,i)=>'<div class="gm-line '+(S.ticket.selectedLine===i?"selected":"")+'" data-select-line="'+i+'"><button class="gm-remove" data-remove="'+i+'" title="Remove line">×</button><input class="gm-qty" data-qty="'+i+'" type="number" min="1" max="100" value="'+l.qty+'" aria-label="Quantity"><span>'+esc(l.service)+'<small>'+esc(l.barber||"Unassigned")+'</small></span><strong>'+cash(l.price*l.qty)+'</strong></div>').join(""):'<div class="gm-empty">Tap a service to start the ticket</div>';
+ body.querySelectorAll("[data-select-line]").forEach(x=>x.onclick=e=>{if(e.target.closest("[data-remove],[data-qty]"))return;S.ticket.selectedLine=Number(x.dataset.selectLine);renderLines();});
+ body.querySelectorAll("[data-qty]").forEach(x=>x.onchange=()=>{S.lines[+x.dataset.qty].qty=Math.max(1,Math.min(100,Number(x.value)||1));S.ticket.selectedLine=+x.dataset.qty;renderLines();});
+ body.querySelectorAll("[data-remove]").forEach(x=>x.onclick=e=>{e.stopPropagation();S.lines.splice(+x.dataset.remove,1);S.ticket.selectedLine=Math.min(S.lines.length-1,S.ticket.selectedLine);renderLines();});
+ const subtotal=S.lines.reduce((n,l)=>n+l.price*l.qty,0),total=subtotal-S.ticket.discount+S.ticket.surcharge;
+ text("subtotal",cash(subtotal));text("total",cash(total));text("menuTax",cash(0));
+ text("ticketAdjustments",[
+  S.ticket.discount?"Discount −"+cash(S.ticket.discount):"",
+  S.ticket.surcharge?"Surcharge +"+cash(S.ticket.surcharge):"",
+  S.ticket.noTax?"No tax applied":"",
+  S.ticket.notes?"Notes added":"",
+ ].filter(Boolean).join(" · ")||"No adjustments");
+ text("ticketCustomer",S.ticket.customerName||"Walk-in");text("ticketChair",S.ticket.chairRoom||"—");
+ text("ticketCashier",S.employee?S.employee.firstName+" "+S.employee.lastName:"Not signed in");
+ lines=S.lines;
+}
+function addManualItem(){
+ const name=prompt("Manual item name");if(name===null)return;
+ const clean=name.trim().slice(0,100);if(!clean){alert("Enter an item name.");return;}
+ const price=Number(prompt("Enter the manual item price in whole UGX",""));
+ if(!Number.isSafeInteger(price)||price<1){alert("Enter a valid whole-number UGX price.");return;}
+ S.lines.push({service:clean,serviceId:null,manualName:clean,price,qty:1,stylistId:null,barber:"Unassigned"});S.ticket.selectedLine=S.lines.length-1;renderLines();
 }
 async function saveOrder(){
- if(!S.lines.length){alert("Add at least one service.");return;}
+ if(!S.lines.length){alert("Add at least one service or manual item before saving.");return null;}
  try{
-  const b=await api("/api/pos",{action:"create-order",items:S.lines.map(l=>({serviceId:l.serviceId,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price})),paymentReference:$("paymentRef").value.trim()});
-  const o={id:b.order.orderNumber,dbId:b.order.id,time:new Date().toLocaleTimeString(),date:new Date().toLocaleDateString(),cashier:staff,total:b.order.totalUgx,amountPaid:0,balance:b.order.balanceUgx,status:"PENDING",payment:"Unpaid",reference:$("paymentRef").value.trim(),lines:S.lines.map(l=>({...l}))};
-  S.lines=[];lines=[];await ordersLoad();lastOrder=o;$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");renderLines();
- }catch(e){alert(e.message);}
+  const payload={action:"create-order",items:S.lines.map(l=>({serviceId:l.serviceId||null,manualName:l.manualName||undefined,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price})),discount:S.ticket.discount,surcharge:S.ticket.surcharge,noTax:S.ticket.noTax,notes:S.ticket.notes,chairRoom:S.ticket.chairRoom,customerName:S.ticket.customerName};
+  const b=await api("/api/pos",payload);
+  const saved=b.order;
+  await ordersLoad();
+  S.lines=[];lines=[];ticketReset();renderLines();text("ticketNumber","New ticket");
+  return saved;
+ }catch(e){alert(e.message);return null;}
+}
+function menuAction(action){
+ const selected=S.ticket.selectedLine>=0?S.ticket.selectedLine:S.lines.length-1;
+ if(action==="quantity"){
+  if(selected<0){alert("Select a ticket line first.");return;}
+  const q=Number(prompt("Enter quantity (1–100)",String(S.lines[selected].qty)));
+  if(!Number.isInteger(q)||q<1||q>100){alert("Quantity must be a whole number from 1 to 100.");return;}
+  S.lines[selected].qty=q;S.ticket.selectedLine=selected;renderLines();return;
+ }
+ if(action==="manual"){addManualItem();return;}
+ if(action==="discount"||action==="surcharge"){
+  const sub=S.lines.reduce((n,l)=>n+l.price*l.qty,0),label=action==="discount"?"discount":"surcharge";
+  const amount=Number(prompt("Enter "+label+" amount in whole UGX",String(action==="discount"?S.ticket.discount:S.ticket.surcharge)));
+  if(!Number.isSafeInteger(amount)||amount<0){alert("Enter a valid whole-number UGX amount.");return;}
+  if(action==="discount"&&amount>sub){alert("Discount cannot exceed the ticket subtotal.");return;}
+  S.ticket[action]=amount;renderLines();return;
+ }
+ if(action==="notes"||action==="chair"||action==="customer"){
+  const key=action==="notes"?"notes":action==="chair"?"chairRoom":"customerName";
+  const label=action==="notes"?"Ticket notes":action==="chair"?"Chair / room":"Customer name (leave blank for Walk-in)";
+  const value=prompt(label,S.ticket[key]||"");if(value===null)return;
+  S.ticket[key]=action==="customer"?(value.trim().slice(0,100)||"Walk-in"):value.trim().slice(0,action==="notes"?1000:80);renderLines();return;
+ }
+ if(action==="tax"){S.ticket.noTax=!S.ticket.noTax;renderLines();return;}
+ if(action==="retail"){S.ticket.retail=true;text("activeCategoryTitle","RETAIL ITEMS");text("serviceCount","0 items");$("menuServices").innerHTML='<div class="gm-empty">No retail products are configured. Retail catalogue setup is not included in this approved Menu-only scope.</div>';return;}
+ if(action==="recall"){
+  if(S.lines.length){if(!confirm("Save this ticket as OPEN before leaving Menu?"))return;const saved=await saveOrder();if(!saved)return;}
+  S.mode="pending";show("recall");return;
+ }
+ if(action==="more"){
+  const detail="Customer: "+(S.ticket.customerName||"Walk-in")+"\nChair / room: "+(S.ticket.chairRoom||"—")+"\nNotes: "+(S.ticket.notes||"—")+"\nDiscount: "+cash(S.ticket.discount)+"\nSurcharge: "+cash(S.ticket.surcharge)+"\nNo tax: "+(S.ticket.noTax?"Yes":"No");
+  alert(detail);return;
+ }
+ if(action==="return"){
+  S.mode="paid";show("recall");alert("Paid tickets are shown. Return/refund processing is not enabled in the existing server workflow; no payment or order will be altered from this panel.");return;
+ }
 }
 function recall(){
  const q=($("recallSearch").value||"").toLowerCase(),paid=S.mode==="paid";
