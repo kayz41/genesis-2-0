@@ -78,7 +78,7 @@ module.exports = async function handler(req, res) {
     const from = iso(p.start), to = iso(p.end), prevFrom = iso(p.previousStart), prevTo = iso(p.previousEnd);
 
     const [summaryRows, previousRows, salesRows, services, staff, payments, sessionRows, lastOrderRows,
-      voidRows, activity, alerts, recentOrders, allOrderRows, stylistRows] = await Promise.all([
+      voidRows, activity, alerts, recentOrders, allOrderRows, stylistRows, openOrderRows] = await Promise.all([
       sql`SELECT COALESCE(sum(o.total_ugx),0)::bigint AS gross_sales,
           count(*)::int AS order_count,
           CASE WHEN count(*)=0 THEN 0 ELSE round(sum(o.total_ugx)::numeric/count(*)) END::bigint AS average_order_value
@@ -132,7 +132,9 @@ module.exports = async function handler(req, res) {
         WHERE o.occurred_at >= ${from}::timestamptz AND o.occurred_at < ${to}::timestamptz
         GROUP BY o.id ORDER BY o.occurred_at DESC LIMIT 100`,
       sql`SELECT count(*)::int AS total FROM orders WHERE occurred_at >= ${from}::timestamptz AND occurred_at < ${to}::timestamptz`,
-      sql`SELECT display_name AS name FROM stylists WHERE active = true ORDER BY display_name`
+      sql`SELECT display_name AS name FROM stylists WHERE active = true ORDER BY display_name`,
+      sql`SELECT count(*)::int AS count, COALESCE(sum(total_ugx),0)::bigint AS value
+        FROM orders WHERE status='pending'`
     ]);
 
     const summary = summaryRows[0] || { gross_sales: 0, order_count: 0, average_order_value: 0 };
@@ -147,7 +149,9 @@ module.exports = async function handler(req, res) {
       cashierSession: sessionRows[0] || null,
       printer: system.printerMode === "browser" ? "Browser printing configured" : "Not configured",
       lastBackup: "Not recorded",
-      failedOrVoidedToday: voidToday
+      failedOrVoidedToday: voidToday,
+      openTickets: num(openOrderRows[0]?.count),
+      openTicketValue: num(openOrderRows[0]?.value)
     };
     const result = {
       ok: true, generatedAt: new Date().toISOString(), period: { type: p.type, start: from, end: to },
