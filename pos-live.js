@@ -116,7 +116,7 @@ function renderLines(){
  body.querySelectorAll("[data-select-line]").forEach(x=>x.onclick=e=>{if(e.target.closest("[data-remove],[data-qty]"))return;S.ticket.selectedLine=Number(x.dataset.selectLine);renderLines();});
  body.querySelectorAll("[data-qty]").forEach(x=>x.onchange=()=>{S.lines[+x.dataset.qty].qty=Math.max(1,Math.min(100,Number(x.value)||1));S.ticket.selectedLine=+x.dataset.qty;renderLines();});
  body.querySelectorAll("[data-remove]").forEach(x=>x.onclick=e=>{e.stopPropagation();S.lines.splice(+x.dataset.remove,1);S.ticket.selectedLine=Math.min(S.lines.length-1,S.ticket.selectedLine);renderLines();});
- const subtotal=S.lines.reduce((n,l)=>n+l.price*l.qty,0),total=subtotal-S.ticket.discount+S.ticket.surcharge;
+ const subtotal=S.lines.reduce((n,l)=>n+l.price*l.qty,0);if(S.ticket.discount>subtotal)S.ticket.discount=subtotal;const total=subtotal-S.ticket.discount+S.ticket.surcharge;
  text("subtotal",cash(subtotal));text("total",cash(total));text("menuTax",cash(0));
  text("ticketAdjustments",[
   S.ticket.discount?"Discount −"+cash(S.ticket.discount):"",
@@ -321,8 +321,7 @@ function bind(){
  document.querySelectorAll("[data-method]").forEach(b=>b.onclick=()=>{settlementMethod=b.dataset.method;document.querySelectorAll("[data-method]").forEach(x=>x.classList.toggle("selected",x===b));});
  document.querySelectorAll("[data-quick-cash]").forEach(b=>b.onclick=()=>{$("cashTendered").value=b.dataset.quickCash;$("cashTendered").dispatchEvent(new Event("input"));});
  $("clearTender").onclick=()=>{$("cashTendered").value="";$("cashTendered").dispatchEvent(new Event("input"));};
- $("cancelOrderEntry").onclick=()=>{S.lines=[];lines=[];renderLines();};
- $("finishReceipt").onclick=()=>{$("receiptModal").classList.remove("open");show("main");};$("closeReceipt").onclick=()=>$("receiptModal").classList.remove("open");$("printReceipt").onclick=()=>{if(lastOrder){$("receiptPrint").innerHTML=buildReceipt(lastOrder,Number(S.systemSettings?.receiptCopies||1));window.print();}};document.querySelectorAll("[data-print-copies]").forEach(b=>b.onclick=()=>{if(lastOrder){$("receiptPrint").innerHTML=buildReceipt(lastOrder,Number(b.dataset.printCopies)||1);window.print();}});
+  $("finishReceipt").onclick=()=>{$("receiptModal").classList.remove("open");show("main");};$("closeReceipt").onclick=()=>$("receiptModal").classList.remove("open");$("printReceipt").onclick=()=>{if(lastOrder){$("receiptPrint").innerHTML=buildReceipt(lastOrder,Number(S.systemSettings?.receiptCopies||1));window.print();}};document.querySelectorAll("[data-print-copies]").forEach(b=>b.onclick=()=>{if(lastOrder){$("receiptPrint").innerHTML=buildReceipt(lastOrder,Number(b.dataset.printCopies)||1);window.print();}});
  $("cashOut").onclick=()=>$("confirmModal").classList.add("open");$("cancelClose").onclick=()=>$("confirmModal").classList.remove("open");
  $("confirmClose").onclick=async()=>{try{await api("/api/pos",{action:"close-cashier"});$("confirmModal").classList.remove("open");S.session=null;await logout();}catch(e){alert(e.message);}};
  $("exitToMain").onclick=()=>show("main");$("exitSignOut").onclick=logout;$("adminAllReports").onclick=reports;
