@@ -16,7 +16,13 @@ function top(){text("topStaff",S.employee?S.employee.firstName+" "+S.employee.la
 function legacyOrder(o){return {dbId:o.id,id:o.order_number,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",reference:o.payment_reference||"",sessionId:o.cashier_session_id,lines:(o.items||[]).map(i=>({itemId:i.id,service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
 async function bootstrap(){const b=await api("/api/pos?action=bootstrap");S.services=b.services||[];S.stylists=b.stylists||[];S.categories=b.categories||[];S.session=b.cashierSession||null;S.settings=b.settings||null;S.systemSettings=b.systemSettings||null;document.documentElement.style.setProperty("--receipt-width",(S.systemSettings?.paperWidthMm||80)+"mm");barbers=S.stylists.map(x=>x.display_name);services=S.services.map(x=>({id:x.id,name:x.name,category:x.category_name||"General",price:Number(x.price_ugx)}));}
 async function ordersLoad(){const b=await api("/api/pos?action=orders&limit=200");S.orders=(b.orders||[]).map(legacyOrder);orders=S.orders;}
-function main(){text("menuSessionTitle",S.employee?(S.session?"Cashier session open · ":"Signed in · ")+S.employee.firstName+" "+S.employee.lastName:"No cashier signed in");text("menuSessionDetail",S.session?"Session opened "+new Date(S.session.started_at).toLocaleString():"Sign in to open a cashier session.");text("orderCashier",S.session?"Session open · "+(S.employee?.firstName||""):"No open cashier session");}
+function main(){
+ const tile=document.querySelector('#main [data-panel="cashierin"] b');
+ if(tile)tile.textContent=S.session?"CASHIER OUT":"CASHIER IN";
+ text("menuSessionTitle",S.employee?(S.session?"Cashier session open · ":"Signed in · ")+S.employee.firstName+" "+S.employee.lastName:"No cashier signed in");
+ text("menuSessionDetail",S.session?"Session opened "+new Date(S.session.started_at).toLocaleString():"Sign in to open a cashier session.");
+ text("orderCashier",S.session?"Session open · "+(S.session.employee_name_snapshot||""):"No open cashier session");
+}
 function view(id){document.querySelectorAll(".view").forEach(v=>v.classList.toggle("active",v.id===id));}
 function showPlaceholder(title,description){
  text("placeholderTitle",title);text("placeholderDescription",description);
@@ -39,7 +45,8 @@ async function show(id){
    sessionOpen=true;openedAt=new Date(S.session.started_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});openedDate=new Date(S.session.started_at).toLocaleDateString();
   }
   if(["recall","settlement","reports","cashout"].includes(id))await ordersLoad();
-  if(["cashdrawer","refund","payout","giftcard","customers","timecard","exit"].includes(id)){
+  if(id==="timecard"){await timeCard();view("panel-placeholder");updateMenuLocks();return;}
+   if(["cashdrawer","refund","payout","giftcard","customers","exit"].includes(id)){
    const labels={cashdrawer:"Open Cash Drawer",refund:"Refund",payout:"Pay Out",giftcard:"Gift Cards",customers:"Customers",timecard:"Time Card",exit:"Exit"};
    const descriptions={cashdrawer:"Cash drawer control is not connected to a physical drawer device yet.",refund:"Refund workflow is not yet available in this build.",payout:"Pay Out workflow is not yet available in this build.",giftcard:"Gift card management screen is not yet available in this build.",customers:"Customer management screen is not yet available in this build.",timecard:"Time card management screen is not yet available in this build.",exit:"Genesis runs in your browser. Close this browser tab to exit the application."};
    showPlaceholder(labels[id],descriptions[id]);updateMenuLocks();return;
@@ -151,6 +158,14 @@ async function pay(){
  const amount=Math.min(tender,o.balance);if(method!=="Cash"&&tender!==amount){alert("For non-cash payments, enter the exact amount being paid.");return;}
  try{await api("/api/pos",{action:"add-payment",orderId:o.dbId,amount,tendered:method==="Cash"?tender:amount,method,reference:$("settleReference")?.value.trim()||""});await ordersLoad();const next=S.orders.find(x=>x.dbId===o.dbId);S.settlement=null;S.mode=next?.status==="SETTLED"?"paid":"pending";alert(next?.status==="SETTLED"?"Payment completed. Change due: "+cash(Math.max(0,tender-amount)):"Partial payment saved. Remaining balance: "+cash(next?.balance||0));show("recall");}
  catch(e){alert(e.message);}
+}
+async function timeCard(){
+ const data=await api("/api/pos?action=timecard"),current=data.current;
+ text("placeholderTitle","Time Card");
+ text("placeholderDescription","Record staff attendance independently of cashier sessions.");
+ const team=(data.team||[]).map(e=>'<div class="sumrow"><span>'+esc(e.first_name+" "+e.last_name)+' · '+esc(e.role)+'</span><b>'+(e.clock_in_at&&!e.clock_out_at?"CLOCKED IN":"CLOCKED OUT")+'</b></div>').join("");
+ $("placeholderMessage").innerHTML='<div class="card"><h3>'+(current?"You are clocked in":"You are clocked out")+'</h3><p class="muted">'+(current?"Started "+new Date(current.clock_in_at).toLocaleString():"Clock in when your shift begins.")+'</p><button class="btn gold" id="timeCardToggle">'+(current?"CLOCK OUT":"CLOCK IN")+'</button></div>'+(data.team?.length?'<div class="card"><h3>Team attendance</h3>'+team+'</div>':"");
+ $("timeCardToggle").onclick=async()=>{try{await api("/api/pos",{action:current?"timecard-clock-out":"timecard-clock-in"});await timeCard();}catch(e){alert(e.message);}};
 }
 async function reports(){
  const b=await api("/api/pos?action=reports");text("reportSales",cash(b.today?.collected_ugx||0));text("reportOrders",(b.today?.order_count||0)+" orders today");text("reportScope",can("backoffice")?"Administrator · all employees":"Your own sales only");
@@ -271,10 +286,15 @@ async function confirmPanelAccess(){
   const a=await api("/api/auth",{action:"login",pin});
   S.employee=a.employee;staff=a.employee.firstName+" "+a.employee.lastName;
   S.access=(await api("/api/access")).permissions||{};
-  const area={order:"orders",recall:"orders",reports:"reports",cashierin:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"orders",timecard:"cashier",backoffice:"backoffice",exit:"cashier"}[panel];
+  const area={order:"orders",recall:"orders",reports:"reports",cashierin:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"orders",timecard:"cashier",cashierout:"cashier",backoffice:"backoffice",exit:"cashier"}[panel];
   if(area&&!can(area))throw Error("This PIN is valid, but this account is not authorized for that panel.");
   $("panelPinModal").classList.remove("open");$("panelPinInput").value="";
   top();
+  if(panel==="cashierout"){
+   await bootstrap();
+   if(!S.session||S.session.employee_id!==S.employee.id)throw Error("The open cashier session belongs to another person.");
+   await api("/api/pos",{action:"close-cashier"});S.session=null;view("main");main();updateMenuLocks();return;
+  }
   if(panel==="cashierin"||panel==="order")await show("order");
   else if(panel==="recall")await show("recall");
   else if(panel==="reports")await show("reports");
@@ -300,7 +320,16 @@ function bindPanelPin(){
   input.focus();
  });
  document.querySelectorAll("#main [data-panel]").forEach(b=>{
-  b.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();if(!b.disabled)openPanelPin(b.dataset.panel);});
+  b.addEventListener("click",async e=>{
+   e.preventDefault();e.stopPropagation();if(b.disabled)return;
+   if(b.dataset.panel==="cashierin"&&S.session){
+    if(S.employee&&S.session.employee_id===S.employee.id){
+     try{await api("/api/pos",{action:"close-cashier"});S.session=null;main();updateMenuLocks();}catch(err){alert(err.message);}
+    }else openPanelPin("cashierout");
+    return;
+   }
+   openPanelPin(b.dataset.panel);
+  });
  });
  $("infoSettings").onclick=()=>openPanelPin("backoffice");
  $("placeholderBack").onclick=()=>{view("main");main();};
