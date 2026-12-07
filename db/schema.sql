@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS services (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   category_id uuid REFERENCES service_categories(id) ON DELETE RESTRICT,
   name text NOT NULL CHECK (length(trim(name)) > 0),
+  description text,
   price_ugx integer NOT NULL CHECK (price_ugx >= 0),
   prompt_for_price boolean NOT NULL DEFAULT false,
   prompt_for_quantity boolean NOT NULL DEFAULT false,
