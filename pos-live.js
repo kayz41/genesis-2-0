@@ -360,6 +360,23 @@ function bindPanelPin(){
  $("infoSettings").onclick=()=>openPanelPin("backoffice");
  $("placeholderBack").onclick=()=>{view("main");main();};
 }
+let liveSyncTimer=null,liveSyncBusy=false;
+function startLiveSync(){
+ if(liveSyncTimer)return;
+ liveSyncTimer=setInterval(async()=>{
+  if(liveSyncBusy||document.visibilityState==="hidden"||!S.employee)return;
+  liveSyncBusy=true;
+  try{
+   const active=document.querySelector(".view.active")?.id||"";
+   if(["main","recall","reports","backoffice","order"].includes(active)){
+    await bootstrap();
+    if(active==="recall"){await ordersLoad();recall();}
+    if(active==="main")main();
+   }
+  }catch(error){console.warn("Genesis live synchronization will retry:",error?.message||error);}
+  finally{liveSyncBusy=false;}
+ },1000);
+}
 async function start(){
  // Install the Main Menu PIN/tile handlers first so an unrelated optional panel control
  // can never prevent the primary navigation from becoming interactive.
@@ -379,6 +396,7 @@ async function start(){
  catch(e){text("trialStatus","SERVER CONNECTION UNAVAILABLE");}
  const device=navigator.userAgentData?.platform||navigator.platform||"Browser workstation";
  text("deviceName",String(device).slice(0,32));top();main();updateMenuLocks();
+ if(S.employee)startLiveSync();
 }
 window.show=show;window.renderMain=main;window.renderLines=renderLines;window.renderRecall=recall;window.renderReports=reports;window.renderOut=cashout;window.renderBarbers=backoffice;window.openSettlement=openSettle;
 start();
