@@ -78,6 +78,7 @@ module.exports = async function handler(req, res) {
       if (action === "orders") {
         const limit = Math.min(200, Math.max(1, Number(req.query?.limit) || 50));
         const rows = await sql`SELECT o.id, o.order_number, o.ticket_number, o.status, o.total_ugx,
+            o.subtotal_ugx, o.discount_ugx, o.surcharge_ugx, o.no_tax, o.notes, o.chair_room, o.customer_name_snapshot,
             o.amount_paid_ugx, o.balance_ugx, o.payment_summary, o.payment_reference, o.cashier_session_id, o.occurred_at, o.cashier_name_snapshot,
             COALESCE(json_agg(json_build_object('id', i.id, 'service', i.service_name_snapshot,
               'quantity', i.quantity, 'lineTotal', i.line_total_ugx, 'stylist', i.stylist_name_snapshot))
@@ -206,14 +207,25 @@ module.exports = async function handler(req, res) {
       const prepared = [];
       let subtotal = 0;
       for (const item of body.items) {
-        if (!item || typeof item.serviceId !== "string" || !Number.isInteger(item.quantity) ||
-            item.quantity < 1 || item.quantity > 100) return jsonError(res, 400, "Invalid order item");
-        const serviceRows = await sql`SELECT s.id, s.name, s.price_ugx, s.prompt_for_price, c.name AS category_name
-          FROM services s LEFT JOIN service_categories c ON c.id = s.category_id
-          WHERE s.id = ${item.serviceId} AND s.active = true LIMIT 1`;
-        const service = serviceRows[0];
-        if (!service) return jsonError(res, 400, "One selected service is unavailable");
-        const price = service.prompt_for_price ? item.unitPrice : Number(service.price_ugx);
+        if (!item || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100) {
+          return jsonError(res, 400, "Invalid order item");
+        }
+        let service = null;
+        let price = 0;
+        if (typeof item.serviceId === "string" && item.serviceId) {
+          const serviceRows = await sql`SELECT s.id, s.name, s.price_ugx, s.prompt_for_price, c.name AS category_name
+            FROM services s LEFT JOIN service_categories c ON c.id = s.category_id
+            WHERE s.id = ${item.serviceId} AND s.active = true LIMIT 1`;
+          service = serviceRows[0];
+          if (!service) return jsonError(res, 400, "One selected service is unavailable");
+          price = service.prompt_for_price ? item.unitPrice : Number(service.price_ugx);
+        } else {
+          const manualName = typeof item.manualName === "string" ? item.manualName.trim().slice(0, 100) : "";
+          if (!manualName || !money(item.unitPrice) || item.unitPrice < 1)
+            return jsonError(res, 400, "Manual items need a name and valid whole-number UGX price");
+          service = { id: null, name: manualName, category_name: "Manual item" };
+          price = item.unitPrice;
+        }
         if (!money(price) || price < 1) return jsonError(res, 400, "Enter a valid service price");
         let stylist = null;
         if (item.stylistId) {
@@ -229,18 +241,30 @@ module.exports = async function handler(req, res) {
         prepared.push({ service, stylist, price, quantity: item.quantity, lineTotal });
       }
       const gratuity = body.gratuity === undefined ? 0 : body.gratuity;
+      const discount = body.discount === undefined ? 0 : body.discount;
+      const surcharge = body.surcharge === undefined ? 0 : body.surcharge;
+      const noTax = body.noTax === true;
+      const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 1000) : null;
+      const chairRoom = typeof body.chairRoom === "string" ? body.chairRoom.trim().slice(0, 80) : null;
+      const customerName = typeof body.customerName === "string" ? body.customerName.trim().slice(0, 100) : null;
+      if (!money(gratuity) || !money(discount) || !money(surcharge) || discount > subtotal ||
+          !Number.isSafeInteger(subtotal - discount + surcharge + gratuity)) {
+        return jsonError(res, 400, "Invalid discount, surcharge or gratuity");
+      }
+      const total = subtotal - discount + surcharge + gratuity;
       const paymentReference = body.paymentReference === undefined ? null : body.paymentReference;
-      if (!money(gratuity) || !Number.isSafeInteger(subtotal + gratuity) ||
-          (paymentReference !== null && (typeof paymentReference !== "string" || paymentReference.trim().length > 160))) {
-        return jsonError(res, 400, "Invalid gratuity or payment reference");
+      if (paymentReference !== null && (typeof paymentReference !== "string" || paymentReference.trim().length > 160)) {
+        return jsonError(res, 400, "Invalid payment reference");
       }
       const id = crypto.randomUUID();
       const ref = "GN-" + Date.now().toString(36).toUpperCase() + "-" + crypto.randomBytes(2).toString("hex").toUpperCase();
       const queries = [sql`INSERT INTO orders
         (id, order_number, ticket_number, status, cashier_employee_id, cashier_name_snapshot, cashier_session_id,
-         subtotal_ugx, gratuity_ugx, total_ugx, balance_ugx, payment_reference)
+         subtotal_ugx, discount_ugx, surcharge_ugx, no_tax, notes, chair_room, customer_name_snapshot,
+         gratuity_ugx, total_ugx, balance_ugx, payment_reference)
         VALUES (${id}, ${ref}, ${ref}, 'pending', ${actor.id}, ${actorName(actor)}, ${session[0].id},
-         ${subtotal}, ${gratuity}, ${subtotal + gratuity}, ${subtotal + gratuity}, ${paymentReference?.trim() || null})`];
+         ${subtotal}, ${discount}, ${surcharge}, ${noTax}, ${notes || null}, ${chairRoom || null}, ${customerName || "Walk-in"},
+         ${gratuity}, ${total}, ${total}, ${paymentReference?.trim() || null})`];
       for (const item of prepared) queries.push(sql`INSERT INTO order_items
         (order_id, service_id, service_name_snapshot, category_name_snapshot, unit_price_ugx,
          quantity, line_total_ugx, stylist_id, stylist_name_snapshot)
@@ -250,11 +274,12 @@ module.exports = async function handler(req, res) {
       queries.push(sql`INSERT INTO audit_events
         (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id, details)
         VALUES (${actor.id}, ${actorName(actor)}, 'ORDER_CREATED', 'order', ${id},
-          jsonb_build_object('orderNumber', ${ref}, 'totalUgx', ${subtotal + gratuity}))`);
+          jsonb_build_object('orderNumber', ${ref}, 'totalUgx', ${total}, 'discountUgx', ${discount},
+            'surchargeUgx', ${surcharge}, 'noTax', ${noTax}))`);
       await sql.transaction(queries);
       return res.status(201).json({ ok: true, order: { id, orderNumber: ref, ticketNumber: ref,
-        status: "pending", subtotalUgx: subtotal, gratuityUgx: gratuity,
-        totalUgx: subtotal + gratuity, balanceUgx: subtotal + gratuity } });
+        status: "pending", subtotalUgx: subtotal, discountUgx: discount, surchargeUgx: surcharge,
+        noTax, totalUgx: total, balanceUgx: total } });
     }
     if (action === "split-order") {
       const { orderId, itemIds } = body;
