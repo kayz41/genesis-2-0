@@ -2,7 +2,7 @@
 "use strict";
 const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let state={data:null,period:"week",start:"",end:"",timer:null,offline:false};
+let state={data:null,period:"week",start:"",end:"",timer:null,offline:false,refreshing:false};
 const money=n=>(state.data?.currency||"UGX")+" "+Number(n||0).toLocaleString("en-UG");
 const dateText=v=>v?new Date(v).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not recorded";
 async function request(url){
@@ -111,8 +111,11 @@ function query(){
  return params.toString();
 }
 async function refresh(){
+ if(state.refreshing||document.visibilityState==="hidden")return;
+ state.refreshing=true;
  try{const d=await request("/api/owner-dashboard?"+query());render(d);state.offline=false;setLive(true);}
  catch(e){if(e.message==="Access denied")return;state.offline=true;setLive(false);}
+ finally{state.refreshing=false;}
 }
 function exportReport(){const a=document.createElement("a");a.href="/api/owner-dashboard?"+query()+"&export=csv";a.download="genesis-owner-report.csv";document.body.appendChild(a);a.click();a.remove();}
 function bindDashboard(){
@@ -163,7 +166,7 @@ function showOwnerLogin(message){
    const data=await login.json();if(!login.ok||!data.ok)throw Error(data.error||"PIN not recognized.");
    const access=await request("/api/access");
    if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){await fetch("/api/auth",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"logout"})});throw Error("This account does not have Owner Dashboard access.");}
-   state.employee=access.employee;overlay.hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();if(!state.timer)state.timer=setInterval(refresh,15000);
+   state.employee=access.employee;overlay.hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();if(!state.timer)state.timer=setInterval(refresh,1000);
   }catch(err){error.textContent=err.message||"Unable to sign in.";pin.value="";pin.focus();}
   finally{submit.disabled=false;submit.textContent="OPEN LIVE DASHBOARD";}
  };
@@ -173,7 +176,7 @@ async function start(){
  try{
   const me=await request("/api/auth");const access=await request("/api/access");
   if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){showOwnerLogin("This account does not have Owner Dashboard access.");return;}
-  state.employee=me.employee;$("#owner-auth").hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();state.timer=setInterval(refresh,15000);
+  state.employee=me.employee;$("#owner-auth").hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();state.timer=setInterval(refresh,1000);
  }catch(e){if(e.status===401||e.message==="Authentication required"){showOwnerLogin("");return;}showOwnerLogin(e.message||"Dashboard unavailable. Please sign in again.");}
 }
 start();
