@@ -77,7 +77,7 @@ module.exports = async function handler(req, res) {
     const p = periodFor(req.query || {}, timezone);
     const from = iso(p.start), to = iso(p.end), prevFrom = iso(p.previousStart), prevTo = iso(p.previousEnd);
 
-    const [summaryRows, previousRows, salesRows, services, staff, payments, sessionRows, lastOrderRows,
+    const [summaryRows, previousRows, salesRows, services, staff, teamAttendance, payments, sessionRows, lastOrderRows,
       voidRows, activity, alerts, recentOrders] = await Promise.all([
       sql`SELECT COALESCE(sum(o.total_ugx),0)::bigint AS gross_sales,
           count(*)::int AS order_count,
@@ -106,6 +106,11 @@ module.exports = async function handler(req, res) {
         WHERE o.status='settled' AND o.amount_paid_ugx >= o.total_ugx
           AND o.occurred_at >= ${from}::timestamptz AND o.occurred_at < ${to}::timestamptz
           AND i.is_voided=false GROUP BY i.stylist_id, i.stylist_name_snapshot ORDER BY sales DESC`,
+      sql`SELECT e.id, e.first_name, e.last_name, e.role, tc.clock_in_at, tc.clock_out_at
+        FROM employees e LEFT JOIN LATERAL (
+          SELECT clock_in_at, clock_out_at FROM time_cards WHERE employee_id = e.id
+          ORDER BY clock_in_at DESC LIMIT 1
+        ) tc ON true WHERE e.active = true ORDER BY e.first_name, e.last_name`,
       sql`SELECT p.method, COALESCE(sum(p.amount_ugx),0)::bigint AS amount
         FROM payments p JOIN orders o ON o.id=p.order_id
         WHERE o.status='settled' AND o.amount_paid_ugx >= o.total_ugx
@@ -154,7 +159,7 @@ module.exports = async function handler(req, res) {
         averageOrderValue: num(summary.average_order_value), previousGrossSales: previousTotal,
         previousOrderCount: num(previous.order_count), changePercent: pct,
         cashierSession: sessionRows[0] || null },
-      sales: salesRows, services, staff, payments, activity, alerts, recentOrders, operations: ops,
+      sales: salesRows, services, staff, teamAttendance, payments, activity, alerts, recentOrders, operations: ops,
       exportOrders: null
     };
     if (req.query.export === "csv") {
