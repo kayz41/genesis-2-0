@@ -131,9 +131,12 @@ function renderLines(){
 async function saveOrder(settleAfter=false){
  if(!S.lines.length){alert("Add at least one service.");return;}
  try{
-  const b=await api("/api/pos",{action:"create-order",items:S.lines.map(l=>({serviceId:l.serviceId,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price})),paymentReference:$("paymentRef").value.trim()});
-  const o={id:b.order.orderNumber,dbId:b.order.id,time:new Date().toLocaleTimeString(),date:new Date().toLocaleDateString(),cashier:staff,total:b.order.totalUgx,amountPaid:0,balance:b.order.balanceUgx,status:"PENDING",payment:"Unpaid",reference:$("paymentRef").value.trim(),lines:S.lines.map(l=>({...l}))};
-  S.lines=[];lines=[];await ordersLoad();lastOrder=o;renderLines();if(settleAfter){openSettle(o.dbId);return;}$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");
+  const savedLines=S.lines.map(l=>({...l}));
+  const b=await api("/api/pos",{action:"create-order",items:savedLines.map(l=>({serviceId:l.serviceId,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price}))});
+  const o={id:b.order.orderNumber,dbId:b.order.id,time:new Date().toLocaleTimeString(),date:new Date().toLocaleDateString(),cashier:staff,total:b.order.totalUgx,amountPaid:0,balance:b.order.balanceUgx,status:"PENDING",payment:"Unpaid",reference:"",lines:savedLines};
+  S.lines=[];lines=[];await ordersLoad();lastOrder=o;renderLines();
+  if(settleAfter){openSettle(o.dbId);return;}
+  const status=$("ticketSaveStatus");if(status)status.textContent="Ticket "+o.id+" saved as OPEN. A new empty ticket is ready.";
  }catch(e){alert(e.message);}
 }
 function recall(){
@@ -261,10 +264,11 @@ function bind(){
  $("ticketSaveNew").onclick=()=>saveOrder(false);
  $("ticketSettle").onclick=()=>saveOrder(true);
  $("ticketCancel").onclick=()=>{if(!S.lines.length||confirm("Clear the current unsaved ticket?")){S.lines=[];lines=[];renderLines();}};
- $("ticketExit").onclick=()=>{if(!S.lines.length||confirm("Leave this ticket and return to the Main Menu?")){S.lines=[];lines=[];renderLines();show("main");}};
+ const leaveOrder=async()=>{if(!S.lines.length){show("main");return;}const choice=(prompt("This ticket has not been saved.\nType SAVE to save it as OPEN and leave.\nType DISCARD to clear it and leave.\nType STAY to keep working.","STAY")||"").trim().toUpperCase();if(choice==="SAVE"){await saveOrder(false);if(!S.lines.length)show("main");}else if(choice==="DISCARD"){S.lines=[];lines=[];renderLines();show("main");}};
+ $("ticketExit").onclick=leaveOrder;
  $("ticketScrollUp").onclick=()=>$("orderLines")?.closest(".tablewrap")?.scrollBy({top:-180,behavior:"smooth"});
  $("ticketScrollDown").onclick=()=>$("orderLines")?.closest(".tablewrap")?.scrollBy({top:180,behavior:"smooth"});
- const backOrder=()=>{if(S.lines.length&&!confirm("Leave Order Entry? Unsaved items will be cleared."))return;S.lines=[];lines=[];renderLines();show("main");};
+ const backOrder=leaveOrder;
  $("orderBackMain").onclick=backOrder;
  $("orderBackMainBottom").onclick=backOrder;
  $("orderExit").onclick=backOrder;
