@@ -2,6 +2,7 @@ const crypto = require("node:crypto");
 const { promisify } = require("node:util");
 const scrypt = promisify(crypto.scrypt);
 const SESSION_COOKIE = "genesis_session";
+const DASHBOARD_SESSION_COOKIE = "genesis_dashboard_session";
 
 function requiredSecret(name, minimum = 32) {
   const value = process.env[name];
@@ -43,18 +44,18 @@ function readCookie(req, name) {
   }
   return "";
 }
-function cookieHeader(value, maxAge) {
-  return SESSION_COOKIE + "=" + encodeURIComponent(value) + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=" + maxAge;
+function cookieHeader(value, maxAge, name = SESSION_COOKIE) {
+  return name + "=" + encodeURIComponent(value) + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=" + maxAge;
 }
 function tokenHash(token) { return crypto.createHash("sha256").update(token).digest("hex"); }
-async function createSession(sql, employeeId) {
+async function createSession(sql, employeeId, ttlMs = 12 * 60 * 60 * 1000) {
   const token = crypto.randomBytes(32).toString("base64url");
-  const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000);
+  const expiresAt = new Date(Date.now() + ttlMs);
   await sql`INSERT INTO auth_sessions (token_hash, employee_id, expires_at) VALUES (${tokenHash(token)}, ${employeeId}, ${expiresAt.toISOString()})`;
   return token;
 }
-async function requireEmployee(req, sql) {
-  const token = readCookie(req, SESSION_COOKIE);
+async function requireEmployee(req, sql, cookieName = SESSION_COOKIE) {
+  const token = readCookie(req, cookieName);
   if (!token) return null;
   const rows = await sql`SELECT e.id, e.first_name, e.last_name, e.role, e.is_owner, e.active, e.permissions
     FROM auth_sessions s JOIN employees e ON e.id = s.employee_id
@@ -88,4 +89,4 @@ async function requirePermission(req, sql, area) {
 
 function validPin(pin) { return typeof pin === "string" && /^[0-9]{1,4}$/.test(pin); }
 function jsonError(res, status, error) { return res.status(status).json({ ok: false, error }); }
-module.exports = { getDatabaseUrl, getSql, requiredSecret, pinFingerprint, hashPin, verifyPin, readCookie, cookieHeader, tokenHash, createSession, requireEmployee, requirePermission, effectivePermissions, ACCESS_AREAS, validPin, jsonError, SESSION_COOKIE };
+module.exports = { getDatabaseUrl, getSql, requiredSecret, pinFingerprint, hashPin, verifyPin, readCookie, cookieHeader, tokenHash, createSession, requireEmployee, requirePermission, effectivePermissions, ACCESS_AREAS, validPin, jsonError, SESSION_COOKIE, DASHBOARD_SESSION_COOKIE };
