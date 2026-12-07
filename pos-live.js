@@ -147,7 +147,7 @@ async function saveOrder(){
   return saved;
  }catch(e){alert(e.message);return null;}
 }
-function menuAction(action){
+async function menuAction(action){
  const selected=S.ticket.selectedLine>=0?S.ticket.selectedLine:S.lines.length-1;
  if(action==="quantity"){
   if(selected<0){alert("Select a ticket line first.");return;}
