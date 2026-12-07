@@ -58,6 +58,13 @@ function renderServices(d){
 }
 function renderStaff(d){
  const rows=d.staff||[],total=rows.reduce((n,x)=>n+Number(x.sales),0);
+ const attendance=d.teamAttendance||[];
+ let attendanceHost=document.getElementById("team-attendance");
+ if(!attendanceHost){
+  const anchor=document.getElementById("top-staff");
+  if(anchor){attendanceHost=document.createElement("div");attendanceHost.id="team-attendance";attendanceHost.className="card";anchor.insertAdjacentElement("afterend",attendanceHost);}
+ }
+ if(attendanceHost)attendanceHost.innerHTML='<h3>Team attendance</h3>'+(attendance.length?attendance.map(x=>'<div class="sumrow"><span>'+esc(x.first_name+" "+x.last_name)+' · '+esc(x.role)+'</span><b>'+(x.clock_in_at&&!x.clock_out_at?'CLOCKED IN':'CLOCKED OUT')+'</b></div>').join(""):'<div class="sub">No active staff accounts</div>');
  const html=rows.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+Number(x.orders)+'</td><td>'+Number(x.services)+'</td><td>'+money(x.sales)+'</td><td>'+(total?(Number(x.sales)/total*100).toFixed(1):"0.0")+'%</td></tr>').join("");
  $("#team-rows").innerHTML=html||'<tr><td colspan="5">No staff sales yet</td></tr>';
  $("#top-staff").innerHTML=rows.length?rows.slice(0,5).map(x=>'<div class="barrow"><span class="name">'+esc(x.name)+'</span><div class="track"><div class="fill" style="width:'+(total?Number(x.sales)/total*100:0)+'%"></div></div><b>'+money(x.sales)+'</b></div>').join(""):'<div class="sub">No staff sales yet</div>';
