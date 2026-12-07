@@ -94,6 +94,7 @@ function renderOperations(d){
  const items=[
   ["Database",o.database==="connected"?"Connected":"Unavailable"],
   ["Last order received",o.lastOrderAt?dateText(o.lastOrderAt):"No orders received yet"],
+  ["Open tickets",Number(o.openTickets||0)+" open · "+money(o.openTicketValue||0)+" total value"],
   ["Cashier session",session?"Open · "+session.name:"Closed · No active session"],
   ["Last backup",o.lastBackup||"Not recorded"],
   ["Printer",o.printer||"Not configured"],
