@@ -112,9 +112,10 @@ function addLineLive(id){
 }
 function renderLines(){
  const body=$("orderLines");if(!body)return;
- body.innerHTML=S.lines.length?S.lines.map((l,i)=>'<div class="gm-line '+(S.ticket.selectedLine===i?"selected":"")+'" data-select-line="'+i+'"><button class="gm-remove" data-remove="'+i+'" title="Remove line">×</button><input class="gm-qty" data-qty="'+i+'" type="number" min="1" max="100" value="'+l.qty+'" aria-label="Quantity"><span>'+esc(l.service)+'<small>'+esc(l.barber||"Unassigned")+'</small></span><strong>'+cash(l.price*l.qty)+'</strong></div>').join(""):'<div class="gm-empty">Tap a service to start the ticket</div>';
+ body.innerHTML=S.lines.length?S.lines.map((l,i)=>'<div class="gm-line '+(S.ticket.selectedLine===i?"selected":"")+'" data-select-line="'+i+'"><button class="gm-remove" data-remove="'+i+'" title="Remove line">×</button><input class="gm-qty" data-qty="'+i+'" type="number" min="1" max="100" value="'+l.qty+'" aria-label="Quantity"><span>'+esc(l.service)+'<select class="gm-stylist" data-stylist="'+i+'" aria-label="Stylist"><option value="">Unassigned</option>'+S.stylists.map(st=>'<option value="'+esc(st.id)+'" '+(st.id===l.stylistId?"selected":"")+'>'+esc(st.display_name)+'</option>').join("")+'</select></span><strong>'+cash(l.price*l.qty)+'</strong></div>').join(""):'<div class="gm-empty">Tap a service to start the ticket</div>';
  body.querySelectorAll("[data-select-line]").forEach(x=>x.onclick=e=>{if(e.target.closest("[data-remove],[data-qty]"))return;S.ticket.selectedLine=Number(x.dataset.selectLine);renderLines();});
  body.querySelectorAll("[data-qty]").forEach(x=>x.onchange=()=>{S.lines[+x.dataset.qty].qty=Math.max(1,Math.min(100,Number(x.value)||1));S.ticket.selectedLine=+x.dataset.qty;renderLines();});
+ body.querySelectorAll("[data-stylist]").forEach(x=>x.onchange=()=>{const l=S.lines[+x.dataset.stylist];l.stylistId=x.value||null;l.barber=S.stylists.find(st=>st.id===l.stylistId)?.display_name||"Unassigned";S.ticket.selectedLine=+x.dataset.stylist;renderLines();});
  body.querySelectorAll("[data-remove]").forEach(x=>x.onclick=e=>{e.stopPropagation();S.lines.splice(+x.dataset.remove,1);S.ticket.selectedLine=Math.min(S.lines.length-1,S.ticket.selectedLine);renderLines();});
  const subtotal=S.lines.reduce((n,l)=>n+l.price*l.qty,0);if(S.ticket.discount>subtotal)S.ticket.discount=subtotal;const total=subtotal-S.ticket.discount+S.ticket.surcharge;
  text("subtotal",cash(subtotal));text("total",cash(total));text("menuTax",cash(0));
@@ -316,7 +317,7 @@ function bind(){
  
  document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>show(b.dataset.goto));
  $("showPendingOrders").onclick=()=>{S.mode="pending";recall();};$("showPaidOrders").onclick=()=>{S.mode="paid";recall();};$("recallSearch").oninput=recall;
- $("openRecallFromOrder").onclick=()=>{S.mode="pending";show("recall");};$("settleBack").onclick=()=>show("recall");$("confirmSettlement").onclick=pay;
+ $("openRecallFromOrder").onclick=()=>menuAction("recall");$("settleBack").onclick=()=>show("recall");$("confirmSettlement").onclick=pay;
  $("cashTendered").oninput=()=>{const o=S.settlement;if(!o)return;const v=Number($("cashTendered").value)||0;text("settlePaid",cash(o.amountPaid+Math.min(v,o.balance)));text("settleBalance",cash(Math.max(0,o.balance-v)));};
  document.querySelectorAll("[data-method]").forEach(b=>b.onclick=()=>{settlementMethod=b.dataset.method;document.querySelectorAll("[data-method]").forEach(x=>x.classList.toggle("selected",x===b));});
  document.querySelectorAll("[data-quick-cash]").forEach(b=>b.onclick=()=>{$("cashTendered").value=b.dataset.quickCash;$("cashTendered").dispatchEvent(new Event("input"));});
