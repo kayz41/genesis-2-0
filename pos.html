@@ -183,9 +183,9 @@ body{overflow-x:hidden}.top{display:none}.layout{display:block;min-height:100vh}
      <button class="btn red" id="ticketScrollUp" type="button" aria-label="Scroll ticket up">↑</button>
      <button class="btn red" id="ticketScrollDown" type="button" aria-label="Scroll ticket down">↓</button>
     </div>
-    <div class="ticket-payment"><label for="payment">Payment method (for settlement)</label><select id="payment"><option>Cash</option><option>MTN Mobile Money</option><option>Airtel Money</option><option>Card</option></select><input id="paymentRef" placeholder="Payment reference (optional)" aria-label="Payment reference"></div>
+    
     <div class="ticket-totals"><div><span>Sub total</span><b id="subtotal">UGX 0</b></div><div class="grand"><span>Total</span><b id="total">UGX 0</b></div></div>
-    <p class="ticket-note">Save &amp; New stores this ticket as an open order. Use Recall to reopen it for settlement.</p>
+    <p class="ticket-note" id="ticketSaveStatus">Save &amp; New stores this ticket as an open order. Use Recall to reopen it for settlement.</p>
    </div>
   </aside>
  </div>
