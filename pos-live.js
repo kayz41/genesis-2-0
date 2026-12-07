@@ -257,12 +257,38 @@ async function backoffice(){
 }
 function categoriesRender(){
  const select=$("serviceCategory");
- if(select)select.innerHTML='<option value="">General</option>'+S.categories.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join("");
+ if(select)select.innerHTML='<option value="">General (uncategorized)</option>'+S.categories.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join("");
  let h=$("categoryManagement");if(!h){h=document.createElement("div");h.id="categoryManagement";h.className="card";$("backoffice").appendChild(h);}
- h.innerHTML='<h2>Service categories</h2><div class="row"><input id="newCategoryName" placeholder="New category name"><button class="btn gold" id="addCategory">ADD CATEGORY</button></div><div style="margin-top:10px">'+S.categories.map(c=>'<div class="sumrow"><span>'+esc(c.name)+' · order '+esc(c.sort_order)+'</span><span class="row"><button class="btn" data-category-edit="'+esc(c.id)+'">EDIT</button><button class="btn" data-category-off="'+esc(c.id)+'">DEACTIVATE</button></span></div>').join("")+'</div>';
- $("addCategory").onclick=async()=>{const name=$("newCategoryName").value.trim();if(!name)return;try{await api("/api/pos",{action:"manage-category",name,active:true,sortOrder:S.categories.length});await bootstrap();categoriesRender();}catch(e){alert(e.message);}};
- h.querySelectorAll("[data-category-off]").forEach(b=>b.onclick=async()=>{const cat=S.categories.find(x=>x.id===b.dataset.categoryOff);try{await api("/api/pos",{action:"manage-category",id:cat.id,name:cat.name,active:false,sortOrder:cat.sort_order});await bootstrap();categoriesRender();}catch(e){alert(e.message);}});
- h.querySelectorAll("[data-category-edit]").forEach(b=>b.onclick=async()=>{const cat=S.categories.find(x=>x.id===b.dataset.categoryEdit);const name=prompt("Category name",cat.name);if(name===null)return;const order=Number(prompt("Display order (0 or higher)",String(cat.sort_order)));if(!Number.isInteger(order)||order<0){alert("Enter a whole-number display order.");return;}try{await api("/api/pos",{action:"manage-category",id:cat.id,name,active:true,sortOrder:order});await bootstrap();categoriesRender();}catch(e){alert(e.message);}});
+ h.innerHTML='<h2>Service categories</h2><p class="muted">Create categories here, then assign each service to one. Deactivating a category never deletes services; you must choose where its services move.</p><div class="row"><input id="newCategoryName" maxlength="80" placeholder="New category name"><button class="btn gold" id="addCategory">ADD CATEGORY</button></div><div style="margin-top:10px">'+S.categories.map(c=>'<div class="sumrow"><span><b>'+esc(c.name)+'</b><br><small class="muted">'+esc(c.service_count||0)+' assigned services · display order '+esc(c.sort_order)+'</small></span><span class="row"><button class="btn" data-category-edit="'+esc(c.id)+'">EDIT</button><button class="btn" data-category-off="'+esc(c.id)+'">DEACTIVATE</button></span></div>').join("")+'</div>';
+ $("addCategory").onclick=async()=>{
+  const name=$("newCategoryName").value.trim();if(!name)return;
+  try{await api("/api/pos",{action:"manage-category",name,active:true,sortOrder:S.categories.length});await bootstrap();categoriesRender();servicesRender();}
+  catch(e){alert(e.message);}
+ };
+ h.querySelectorAll("[data-category-off]").forEach(b=>b.onclick=async()=>{
+  const cat=S.categories.find(x=>x.id===b.dataset.categoryOff);let reassignToCategoryId;
+  if(Number(cat.service_count||0)>0){
+   const choices=[{id:null,name:"General (uncategorized)"},...S.categories.filter(x=>x.id!==cat.id).map(x=>({id:x.id,name:x.name}))];
+   const answer=prompt('Category "'+cat.name+'" has '+cat.service_count+' assigned service(s).\nChoose where to move them:\n'+choices.map((x,i)=>(i+1)+". "+x.name).join("\n"),"1");
+   if(answer===null)return;
+   const n=Number(answer)-1;if(!Number.isInteger(n)||n<0||n>=choices.length){alert("Choose one of the listed destinations.");return;}
+   reassignToCategoryId=choices[n].id;
+  }
+  if(!confirm('Deactivate category "'+cat.name+'"? Its services will be moved to the selected destination.'))return;
+  try{
+   const payload={action:"manage-category",id:cat.id,name:cat.name,active:false,sortOrder:cat.sort_order};
+   if(Number(cat.service_count||0)>0)payload.reassignToCategoryId=reassignToCategoryId;
+   await api("/api/pos",payload);await bootstrap();categoriesRender();servicesRender();
+  }catch(e){alert(e.message);}
+ });
+ h.querySelectorAll("[data-category-edit]").forEach(b=>b.onclick=async()=>{
+  const cat=S.categories.find(x=>x.id===b.dataset.categoryEdit);
+  const name=prompt("Category name",cat.name);if(name===null)return;
+  const order=Number(prompt("Display order (0 or higher)",String(cat.sort_order)));
+  if(!Number.isInteger(order)||order<0){alert("Enter a whole-number display order.");return;}
+  try{await api("/api/pos",{action:"manage-category",id:cat.id,name,active:true,sortOrder:order});await bootstrap();categoriesRender();servicesRender();}
+  catch(e){alert(e.message);}
+ });
 }
 function settingsRender(){
  let h=$("settingsManagement");if(!h){h=document.createElement("div");h.id="settingsManagement";h.className="card";$("backoffice").appendChild(h);}
@@ -280,9 +306,32 @@ async function auditRender(){
  h.innerHTML='<h2>Recent audit activity</h2>'+((b.events||[]).map(e=>'<div class="sumrow" style="padding:8px 0;border-bottom:1px solid var(--line)"><span><b>'+esc(e.action)+'</b><br><small>'+esc(e.actor_name_snapshot+' · '+e.entity_type+' · '+new Date(e.created_at).toLocaleString())+'</small></span><small>'+esc(e.entity_id||"")+'</small></div>').join("")||'<p class="muted">No audit events yet.</p>');
 }
 function servicesRender(){
- const h=$("serviceList");h.innerHTML=S.services.map(s=>'<div class="sumrow"><span>'+esc(s.name)+' · '+esc(s.category_name||"General")+'</span><b>'+cash(s.price_ugx)+'</b><span class="row"><button class="btn" data-service-edit="'+esc(s.id)+'">EDIT</button><button class="btn" data-service-remove="'+esc(s.id)+'">DEACTIVATE</button></span></div>').join("")||'<div class="empty">No services configured.</div>';
- h.querySelectorAll("[data-service-remove]").forEach(b=>b.onclick=async()=>{const s=S.services.find(x=>x.id===b.dataset.serviceRemove);try{await api("/api/pos",{action:"manage-service",id:s.id,name:s.name,categoryId:s.category_id,price:Number(s.price_ugx),promptForPrice:s.prompt_for_price,promptForQuantity:s.prompt_for_quantity,active:false});await bootstrap();servicesRender();}catch(e){alert(e.message);}});
- h.querySelectorAll("[data-service-edit]").forEach(b=>b.onclick=async()=>{const s=S.services.find(x=>x.id===b.dataset.serviceEdit);const name=prompt("Service name",s.name);if(name===null)return;const price=Number(prompt("Price in UGX (whole number)",String(s.price_ugx)));if(!Number.isSafeInteger(price)||price<0){alert("Enter a valid whole-number price.");return;}try{await api("/api/pos",{action:"manage-service",id:s.id,name,categoryId:s.category_id,price,promptForPrice:s.prompt_for_price,promptForQuantity:s.prompt_for_quantity,active:true});await bootstrap();servicesRender();}catch(e){alert(e.message);}});
+ const h=$("serviceList");
+ h.innerHTML=S.services.map(s=>'<div class="sumrow"><span><b>'+esc(s.name)+'</b><br><small class="muted">'+esc(s.category_name||"General")+(s.description?' · '+esc(s.description):"")+'</small></span><b>'+cash(s.price_ugx)+'</b><span class="row"><button class="btn" data-service-edit="'+esc(s.id)+'">EDIT</button><button class="btn" data-service-remove="'+esc(s.id)+'">DEACTIVATE</button></span></div>').join("")||'<div class="empty">No services configured.</div>';
+ h.querySelectorAll("[data-service-remove]").forEach(b=>b.onclick=async()=>{
+  const service=S.services.find(x=>x.id===b.dataset.serviceRemove);
+  if(!confirm('Deactivate "'+service.name+'"? Existing orders will remain unchanged.'))return;
+  try{await api("/api/pos",{action:"manage-service",id:service.id,name:service.name,categoryId:service.category_id,price:Number(service.price_ugx),description:service.description||"",promptForPrice:service.prompt_for_price,promptForQuantity:service.prompt_for_quantity,active:false});await bootstrap();servicesRender();categoriesRender();}
+  catch(e){alert(e.message);}
+ });
+ h.querySelectorAll("[data-service-edit]").forEach(b=>b.onclick=async()=>{
+  const service=S.services.find(x=>x.id===b.dataset.serviceEdit);
+  const name=prompt("Service name",service.name);if(name===null)return;
+  const price=Number(prompt("Price in UGX (whole number)",String(service.price_ugx)));
+  if(!Number.isSafeInteger(price)||price<0){alert("Enter a valid whole-number price.");return;}
+  const choices=[{id:null,name:"General (uncategorized)"},...S.categories.map(c=>({id:c.id,name:c.name}))];
+  const selected=Math.max(0,choices.findIndex(c=>c.id===(service.category_id||null)));
+  const categoryChoice=prompt("Choose category by number:\n"+choices.map((c,i)=>(i+1)+". "+c.name).join("\n"),String(selected+1));
+  if(categoryChoice===null)return;
+  const categoryIndex=Number(categoryChoice)-1;
+  if(!Number.isInteger(categoryIndex)||categoryIndex<0||categoryIndex>=choices.length){alert("Choose one of the listed categories.");return;}
+  const description=prompt("Internal name / service notes (optional)",service.description||"");
+  if(description===null)return;
+  try{
+   await api("/api/pos",{action:"manage-service",id:service.id,name,categoryId:choices[categoryIndex].id,price,description,promptForPrice:service.prompt_for_price,promptForQuantity:service.prompt_for_quantity,active:true});
+   await bootstrap();servicesRender();categoriesRender();
+  }catch(e){alert(e.message);}
+ });
 }
 function stylistsRender(){
  const h=$("barberList");h.innerHTML=S.stylists.map(s=>'<div class="row" style="justify-content:space-between;border:1px solid var(--line);border-radius:9px;padding:9px 10px"><span>'+esc(s.display_name)+'</span><span class="row"><button class="btn" data-stylist-edit="'+esc(s.id)+'">RENAME</button><button class="btn" data-stylist-remove="'+esc(s.id)+'">DEACTIVATE</button></span></div>').join("")||'<span class="muted">No stylists configured.</span>';
@@ -331,7 +380,16 @@ function bind(){
  $("modifySettledOrder").onclick=()=>alert("Order editing is disabled until its audited server workflow is deployed.");
  $("settlementReceipt").onclick=()=>{if(S.settlement){lastOrder=S.settlement;$("receiptPrint").innerHTML=buildReceipt(lastOrder,Number(S.systemSettings?.receiptCopies||1));$("receiptModal").classList.add("open");}};
  $("printClose").onclick=()=>{document.body.classList.add("print-summary");window.onafterprint=()=>document.body.classList.remove("print-summary");window.print();};
- $("addService").onclick=async()=>{const name=$("serviceName").value.trim(),price=Number($("servicePrice").value);if(!name||!Number.isSafeInteger(price)||price<1){alert("Enter a service name and whole-number UGX price.");return;}try{await api("/api/pos",{action:"manage-service",name,categoryId:$("serviceCategory").value||null,price,promptForPrice:false,promptForQuantity:false,active:true});$("serviceName").value="";$("servicePrice").value="";await bootstrap();servicesRender();}catch(e){alert(e.message);}};
+ $("addService").onclick=async()=>{
+  const name=$("serviceName").value.trim(),price=Number($("servicePrice").value),description=$("serviceDescription")?.value||"";
+  if(!name||!Number.isSafeInteger(price)||price<1){alert("Enter a service name and whole-number UGX price.");return;}
+  if(description.length>1000){alert("Service notes must be 1,000 characters or fewer.");return;}
+  try{
+   await api("/api/pos",{action:"manage-service",name,categoryId:$("serviceCategory").value||null,price,description,promptForPrice:false,promptForQuantity:false,active:true});
+   $("serviceName").value="";$("servicePrice").value="";$("serviceDescription").value="";
+   await bootstrap();servicesRender();categoriesRender();
+  }catch(e){alert(e.message);}
+ };
  $("addBarber").onclick=async()=>{const name=$("barberName").value.trim();if(!name)return;try{await api("/api/pos",{action:"manage-stylist",name,active:true});$("barberName").value="";await bootstrap();stylistsRender();}catch(e){alert(e.message);}};
  document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>show(b.dataset.view));
 }
