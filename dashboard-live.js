@@ -8,16 +8,17 @@ const dateText=v=>v?new Date(v).toLocaleString(undefined,{dateStyle:"medium",tim
 async function request(url){
  const r=await fetch(url,{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
  if(r.status===401){const e=Error("Authentication required");e.status=401;throw e;}
- if(r.status===403)throw Error("Your account is signed in but does not have Owner Dashboard permission.");
+ if(r.status===403){const e=Error("Your account does not have Owner Dashboard permission.");e.status=403;throw e;}
  const type=r.headers.get("content-type")||"";
- if(!r.ok)throw Error("Dashboard request failed ("+r.status+")");
  if(type.includes("text/csv"))return r.text();
- const d=await r.json();if(!d.ok)throw Error(d.error||"Dashboard data unavailable");return d;
+ let d={};try{d=await r.json();}catch{}
+ if(!r.ok)throw Error(d.error||("Dashboard request failed ("+r.status+")"));
+ if(!d.ok)throw Error(d.error||"Dashboard data unavailable");return d;
 }
-function setLive(ok){
+function setLive(ok,reason,denied=false){
  const pill=$("#live-status"),updated=$("#last-updated");
- if(pill){pill.textContent=ok?"● LIVE":"● OFFLINE, RETRYING";pill.style.color=ok?"var(--green)":"var(--red)";}
- if(updated)updated.textContent=ok?"Last updated "+new Date().toLocaleTimeString():"Last successful update "+(state.data?new Date(state.data.generatedAt).toLocaleTimeString():"—");
+ if(pill){pill.textContent=ok?"● LIVE":denied?"● ACCESS DENIED":"● OFFLINE, RETRYING";pill.title=ok?"Dashboard connected":(reason||"Dashboard request failed");pill.style.color=ok?"var(--green)":(denied?"var(--gold)":"var(--red)");}
+ if(updated)updated.textContent=ok?"Last updated "+new Date().toLocaleTimeString():"Last successful update "+(state.data?new Date(state.data.generatedAt).toLocaleTimeString():"—")+(reason?" · "+reason:"");
 }
 function changeLabel(id,value){
  const el=$("#"+id);if(!el)return;
@@ -114,7 +115,7 @@ async function refresh(){
  if(state.refreshing||state.locked||document.visibilityState==="hidden")return;
  state.refreshing=true;
  try{const d=await request("/api/owner-dashboard?"+query());render(d);state.offline=false;setLive(true);}
- catch(e){if(e.status===401){lockDashboard("Your dashboard session expired. Enter your PIN again.");return;}state.offline=true;setLive(false);}
+ catch(e){if(e.status===401){lockDashboard("Your dashboard session expired. Enter your PIN again.");return;}if(e.status===403){state.offline=false;setLive(false,e.message,true);return;}state.offline=true;setLive(false,e.message||"Network or server request failed");}
  finally{state.refreshing=false;}
 }
 function exportReport(){const a=document.createElement("a");a.href="/api/owner-dashboard?"+query()+"&export=csv";a.download="genesis-owner-report.csv";document.body.appendChild(a);a.click();a.remove();}
@@ -168,7 +169,7 @@ function showOwnerLogin(message){
    const r=await fetch("/api/dashboard-auth",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({action:"login",pin:value})});
    const data=await r.json();if(!r.ok||!data.ok)throw Error(data.error||"PIN not recognized.");
    state.employee=data.employee;state.locked=false;overlay.hidden=true;if(shell)shell.style.visibility="visible";
-   bindDashboard();await refresh();state.timer=setInterval(refresh,1000);armIdleTimer();touchDashboard(true);
+   bindDashboard();await refresh();state.timer=setInterval(refresh,15000);armIdleTimer();touchDashboard(true);
   }catch(err){error.textContent=err.message||"Unable to sign in.";pin.value="";pin.focus();}
   finally{submit.disabled=false;submit.textContent="OPEN LIVE DASHBOARD";}
  };
