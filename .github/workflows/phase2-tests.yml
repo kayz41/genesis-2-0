@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - phase2/database-foundation
+      - feature/service-categories-and-descriptions
   pull_request:
     branches:
       - phase2/database-foundation
