@@ -444,24 +444,31 @@ module.exports = async function handler(req, res) {
           typeof active !== "boolean" || !Number.isInteger(sortOrder) || sortOrder < 0) {
         return jsonError(res, 400, "Enter a valid service category");
       }
+      let destination = null;
       if (id && !active) {
         const assigned = await sql`SELECT count(*)::int AS count FROM services WHERE category_id = ${id}`;
         if (assigned[0]?.count > 0 && !Object.prototype.hasOwnProperty.call(body, "reassignToCategoryId")) {
           return jsonError(res, 409, "This category still has services. Choose another category or General before deactivating it.");
         }
-        const destination = body.reassignToCategoryId || null;
+        destination = body.reassignToCategoryId || null;
         if (destination === id) return jsonError(res, 400, "Choose a different destination category");
         if (destination) {
           const target = await sql`SELECT id FROM service_categories WHERE id = ${destination} AND active = true LIMIT 1`;
           if (!target.length) return jsonError(res, 400, "The destination category is unavailable");
         }
-        await sql`UPDATE services SET category_id = ${destination}, updated_at = now() WHERE category_id = ${id}`;
       }
-      const rows = id
-        ? await sql`UPDATE service_categories SET name = ${name.trim()}, active = ${active},
-            sort_order = ${sortOrder}, updated_at = now() WHERE id = ${id} RETURNING id, name, sort_order, active`
-        : await sql`INSERT INTO service_categories (name, active, sort_order)
-            VALUES (${name.trim()}, ${active}, ${sortOrder}) RETURNING id, name, sort_order, active`;
+      let rows;
+      if (id) {
+        const statements = [];
+        if (!active) statements.push(sql`UPDATE services SET category_id = ${destination}, updated_at = now() WHERE category_id = ${id}`);
+        statements.push(sql`UPDATE service_categories SET name = ${name.trim()}, active = ${active},
+          sort_order = ${sortOrder}, updated_at = now() WHERE id = ${id} RETURNING id, name, sort_order, active`);
+        const result = await sql.transaction(statements);
+        rows = result[result.length - 1] || [];
+      } else {
+        rows = await sql`INSERT INTO service_categories (name, active, sort_order)
+          VALUES (${name.trim()}, ${active}, ${sortOrder}) RETURNING id, name, sort_order, active`;
+      }
       if (!rows.length) return jsonError(res, 404, "Category not found");
       await audit(sql, actor, id ? (active ? "SERVICE_CATEGORY_UPDATED" : "SERVICE_CATEGORY_DEACTIVATED") : "SERVICE_CATEGORY_CREATED",
         "service_category", rows[0].id, { reassignedTo: body.reassignToCategoryId ?? null });
