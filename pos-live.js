@@ -52,7 +52,7 @@ async function show(id){
    showPlaceholder(labels[id],descriptions[id]);updateMenuLocks();return;
   }
   view(id);
-  if(id==="order"){catalog();renderLines();}
+  if(id==="order"){catalog();renderLines();text("ticketNumber","New ticket");}
   if(id==="recall")renderRecall();
   if(id==="reports")await reports();
   if(id==="cashout")await cashout();
@@ -304,7 +304,15 @@ async function employeesRender(){
 function bind(){
  $("signIn").onclick=login;$("staffPin").maxLength=4;$("employee")?.closest(".field")?.classList.add("hide");
  $("staffPin").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.stopImmediatePropagation();login();}},true);
- $("saveNew").onclick=saveOrder;$("addMen").onclick=()=>{};$("addChild").onclick=()=>{};
+ $("saveNew").onclick=async()=>{const saved=await saveOrder();if(saved)alert("Ticket "+saved.orderNumber+" saved as OPEN. A new empty ticket is ready.");};
+ $("menuSettle").onclick=async()=>{if(!S.lines.length){alert("Add services to the ticket before settling.");return;}const saved=await saveOrder();if(saved){await ordersLoad();openSettle(saved.id);}};
+ $("cancelOrderEntry").onclick=()=>{if(!S.lines.length&&!S.ticket.notes&&!S.ticket.discount&&!S.ticket.surcharge){ticketReset();renderLines();return;}if(!confirm("Discard the current unsaved ticket?"))return;S.lines=[];lines=[];ticketReset();renderLines();text("ticketNumber","New ticket");};
+ $("menuExit").onclick=()=>{if(S.lines.length){if(confirm("Save this ticket as OPEN before exiting Menu?")){saveOrder().then(saved=>{if(saved)show("main");});return;}if(!confirm("Discard this unsaved ticket and exit Menu?"))return;S.lines=[];lines=[];ticketReset();}show("main");};
+ document.querySelectorAll("[data-menu-action]").forEach(b=>b.onclick=()=>menuAction(b.dataset.menuAction));
+ $("categoryPrev").onclick=()=>$("menuCategories").scrollBy({top:-90,behavior:"smooth"});
+ $("categoryNext").onclick=()=>$("menuCategories").scrollBy({top:90,behavior:"smooth"});
+ $("servicePrev").onclick=()=>$("menuServices").scrollBy({top:-120,behavior:"smooth"});
+ $("serviceNext").onclick=()=>$("menuServices").scrollBy({top:120,behavior:"smooth"});
  
  document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>show(b.dataset.goto));
  $("showPendingOrders").onclick=()=>{S.mode="pending";recall();};$("showPaidOrders").onclick=()=>{S.mode="paid";recall();};$("recallSearch").oninput=recall;
