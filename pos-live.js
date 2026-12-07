@@ -284,7 +284,9 @@ function categoriesRender(){
  h.querySelectorAll("[data-category-edit]").forEach(b=>b.onclick=async()=>{
   const cat=S.categories.find(x=>x.id===b.dataset.categoryEdit);
   const name=prompt("Category name",cat.name);if(name===null)return;
-  const order=Number(prompt("Display order (0 or higher)",String(cat.sort_order)));
+  const orderInput=prompt("Display order (0 or higher)",String(cat.sort_order));
+  if(orderInput===null)return;
+  const order=Number(orderInput);
   if(!Number.isInteger(order)||order<0){alert("Enter a whole-number display order.");return;}
   try{await api("/api/pos",{action:"manage-category",id:cat.id,name,active:true,sortOrder:order});await bootstrap();categoriesRender();servicesRender();}
   catch(e){alert(e.message);}
