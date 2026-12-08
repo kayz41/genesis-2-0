@@ -1,5 +1,5 @@
 "use strict";
-const { getSql, requireEmployee, effectivePermissions, jsonError } = require("./_lib/security");
+const { getSql, requireEmployee, effectivePermissions, jsonError, DASHBOARD_SESSION_COOKIE } = require("./_lib/security");
 
 const DAY = 86400000;
 function parseDate(value) {
@@ -60,7 +60,7 @@ module.exports = async function handler(req, res) {
   if (req.method !== "GET") { res.setHeader("Allow", "GET"); return jsonError(res, 405, "Method not allowed"); }
   try {
     const sql = getSql();
-    const employee = await requireEmployee(req, sql);
+    const employee = await requireEmployee(req, sql, DASHBOARD_SESSION_COOKIE);
     if (!employee) return jsonError(res, 401, "Sign-in required");
     const permissions = effectivePermissions(employee);
     if (!(employee.is_owner || employee.role === "admin" || (employee.role === "manager" && permissions.reports === true)))
