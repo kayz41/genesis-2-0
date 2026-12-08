@@ -91,7 +91,10 @@ let selectedCategoryId=null;
 function catalog(){
  const groups=$("orderGroups"),services=$("orderServices"),emptyAction=$("catalogEmptyAction");
  if(!groups||!services)return;
- const ungrouped=S.services.some(s=>!s.category_id);
+ const activeCategoryIds=new Set(S.categories.map(c=>String(c.id)));
+ // Active services can outlive a category that was deactivated or removed.
+ // Keep those services available in a General group instead of hiding them.
+ const ungrouped=S.services.some(s=>!s.category_id||!activeCategoryIds.has(String(s.category_id)));
  const categories=[...S.categories];
  if(ungrouped)categories.push({id:"__general__",name:"General",sort_order:9999});
  if(!categories.length){
@@ -106,7 +109,7 @@ function catalog(){
  groups.querySelectorAll("[data-category]").forEach(b=>b.onclick=()=>{selectedCategoryId=b.dataset.category;catalog();});
  const selected=categories.find(c=>String(c.id)===String(selectedCategoryId));
  text("selectedGroupTitle",selected?.name||"Services");
- const list=S.services.filter(s=>selectedCategoryId==="__general__"?!s.category_id:String(s.category_id||"")===String(selectedCategoryId));
+ const list=S.services.filter(s=>selectedCategoryId==="__general__"?(!s.category_id||!activeCategoryIds.has(String(s.category_id))):String(s.category_id||"")===String(selectedCategoryId));
  if(emptyAction)emptyAction.hidden=true;
  services.innerHTML=list.length?list.map(s=>'<button type="button" class="catalog-tile service-tile" data-service="'+esc(s.id)+'"><span class="catalog-picture">✦</span><span class="catalog-name">'+esc(s.name)+'</span><span class="catalog-price">'+cash(s.price_ugx)+'</span></button>').join(""):'<div class="empty">No services in this group.</div>';
  services.querySelectorAll("[data-service]").forEach(b=>b.onclick=()=>addLineLive(b.dataset.service));
