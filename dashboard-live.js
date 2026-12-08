@@ -162,11 +162,9 @@ function showOwnerLogin(message){
   if(!/^[0-9]{1,4}$/.test(value)){error.textContent="Enter your 1 to 4 digit PIN.";return;}
   const submit=$("#owner-auth-submit");submit.disabled=true;submit.textContent="VERIFYING…";
   try{
-   const login=await fetch("/api/auth",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({action:"login",pin:value})});
+   const login=await fetch("/api/dashboard-auth",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({action:"login",pin:value})});
    const data=await login.json();if(!login.ok||!data.ok)throw Error(data.error||"PIN not recognized.");
-   const access=await request("/api/access");
-   if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){await fetch("/api/auth",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"logout"})});throw Error("This account does not have Owner Dashboard access.");}
-   state.employee=access.employee;overlay.hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();if(!state.timer)state.timer=setInterval(refresh,1000);
+   state.employee=data.employee;overlay.hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();if(!state.timer)state.timer=setInterval(refresh,1000);
   }catch(err){error.textContent=err.message||"Unable to sign in.";pin.value="";pin.focus();}
   finally{submit.disabled=false;submit.textContent="OPEN LIVE DASHBOARD";}
  };
@@ -174,8 +172,7 @@ function showOwnerLogin(message){
 async function start(){
  const shell=$(".shell");if(shell)shell.style.visibility="hidden";
  try{
-  const me=await request("/api/auth");const access=await request("/api/access");
-  if(!(access.employee?.isOwner||access.employee?.role==="admin"||(access.employee?.role==="manager"&&access.permissions?.reports))){showOwnerLogin("This account does not have Owner Dashboard access.");return;}
+  const me=await request("/api/dashboard-auth");
   state.employee=me.employee;$("#owner-auth").hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();state.timer=setInterval(refresh,1000);
  }catch(e){if(e.status===401||e.message==="Authentication required"){showOwnerLogin("");return;}showOwnerLogin(e.message||"Dashboard unavailable. Please sign in again.");}
 }

@@ -1,5 +1,5 @@
 "use strict";
-const { getSql, requireEmployee, effectivePermissions, jsonError } = require("./_lib/security");
+const { getSql, requireEmployee, effectivePermissions, jsonError, DASHBOARD_SESSION_COOKIE } = require("./_lib/security");
 
 const DAY = 86400000;
 function parseDate(value) {
@@ -60,20 +60,24 @@ module.exports = async function handler(req, res) {
   if (req.method !== "GET") { res.setHeader("Allow", "GET"); return jsonError(res, 405, "Method not allowed"); }
   try {
     const sql = getSql();
-    const employee = await requireEmployee(req, sql);
+    const employee = await requireEmployee(req, sql, DASHBOARD_SESSION_COOKIE);
     if (!employee) return jsonError(res, 401, "Sign-in required");
     const permissions = effectivePermissions(employee);
     if (!(employee.is_owner || employee.role === "admin" || (employee.role === "manager" && permissions.reports === true)))
       return jsonError(res, 403, "Owner dashboard access required");
 
+    // Read only columns present in the checked-in Genesis schema. Currency and
+    // timezone are optional system preferences, not salon_settings columns.
     const [storeRows, settingsRows] = await Promise.all([
-      sql`SELECT salon_name, timezone, currency FROM salon_settings WHERE singleton = true LIMIT 1`,
+      sql`SELECT salon_name FROM salon_settings WHERE singleton = true LIMIT 1`,
       sql`SELECT settings FROM system_settings WHERE singleton = true LIMIT 1`
     ]);
     const store = storeRows[0] || {};
     const system = settingsRows[0]?.settings || {};
-    const currency = String(store.currency || "UGX");
-    const timezone = String(store.timezone || "Africa/Kampala");
+    const currency = String(system.currency || "UGX");
+    let timezone = String(system.timezone || "Africa/Kampala");
+    try { new Intl.DateTimeFormat("en-US", { timeZone: timezone }); }
+    catch { timezone = "Africa/Kampala"; }
     const p = periodFor(req.query || {}, timezone);
     const from = iso(p.start), to = iso(p.end), prevFrom = iso(p.previousStart), prevTo = iso(p.previousEnd);
 
