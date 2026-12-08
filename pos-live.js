@@ -260,7 +260,7 @@ async function employeesRender(){
 function bind(){
  $("signIn").onclick=login;$("staffPin").maxLength=4;$("employee")?.closest(".field")?.classList.add("hide");
  $("staffPin").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.stopImmediatePropagation();login();}},true);
- $("saveNew").onclick=()=>saveOrder(false);
+ if($("saveNew"))$("saveNew").onclick=()=>saveOrder(false);
  $("ticketSaveNew").onclick=()=>saveOrder(false);
  $("ticketSettle").onclick=()=>saveOrder(true);
  $("ticketCancel").onclick=()=>{if(!S.lines.length||confirm("Clear the current unsaved ticket?")){S.lines=[];lines=[];renderLines();}};
@@ -269,8 +269,8 @@ function bind(){
  $("ticketScrollDown").onclick=()=>$("orderLines")?.closest(".tablewrap")?.scrollBy({top:180,behavior:"smooth"});
  const backOrder=()=>{if(S.lines.length&&!confirm("Leave Order Entry? Unsaved items will be cleared."))return;S.lines=[];lines=[];renderLines();show("main");};
  $("orderBackMain").onclick=backOrder;
- $("orderBackMainBottom").onclick=backOrder;
- $("orderExit").onclick=backOrder;
+ if($("orderBackMainBottom"))$("orderBackMainBottom").onclick=backOrder;
+ if($("orderExit"))$("orderExit").onclick=backOrder;
  $("openBackOfficeFromCatalog").onclick=()=>show("backoffice");
  $("groupScrollUp").onclick=()=>$("orderGroups")?.scrollBy({top:-130,behavior:"smooth"});
  $("groupScrollDown").onclick=()=>$("orderGroups")?.scrollBy({top:130,behavior:"smooth"});
@@ -286,7 +286,7 @@ function bind(){
  document.querySelectorAll("[data-method]").forEach(b=>b.onclick=()=>{settlementMethod=b.dataset.method;document.querySelectorAll("[data-method]").forEach(x=>x.classList.toggle("selected",x===b));});
  document.querySelectorAll("[data-quick-cash]").forEach(b=>b.onclick=()=>{$("cashTendered").value=b.dataset.quickCash;$("cashTendered").dispatchEvent(new Event("input"));});
  $("clearTender").onclick=()=>{$("cashTendered").value="";$("cashTendered").dispatchEvent(new Event("input"));};
- $("cancelOrderEntry").onclick=()=>{S.lines=[];lines=[];renderLines();};
+ if($("cancelOrderEntry"))$("cancelOrderEntry").onclick=()=>{S.lines=[];lines=[];renderLines();};
  $("finishReceipt").onclick=()=>{$("receiptModal").classList.remove("open");show("main");};$("closeReceipt").onclick=()=>$("receiptModal").classList.remove("open");$("printReceipt").onclick=()=>{if(lastOrder){$("receiptPrint").innerHTML=buildReceipt(lastOrder,Number(S.systemSettings?.receiptCopies||1));window.print();}};document.querySelectorAll("[data-print-copies]").forEach(b=>b.onclick=()=>{if(lastOrder){$("receiptPrint").innerHTML=buildReceipt(lastOrder,Number(b.dataset.printCopies)||1);window.print();}});
  $("cashOut").onclick=()=>$("confirmModal").classList.add("open");$("cancelClose").onclick=()=>$("confirmModal").classList.remove("open");
  $("confirmClose").onclick=async()=>{try{await api("/api/pos",{action:"close-cashier"});$("confirmModal").classList.remove("open");S.session=null;await logout();}catch(e){alert(e.message);}};
