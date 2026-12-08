@@ -55,7 +55,7 @@ module.exports = async function handler(req, res) {
           RETURNING id, first_name, last_name, role, active, is_owner, permissions`,
         sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, details)
           VALUES (${actor.id}, ${actorName}, 'EMPLOYEE_CREATED_AND_PIN_ASSIGNED', 'employee',
-            jsonb_build_object('firstName', ${firstName}, 'lastName', ${lastName}, 'role', ${role}))`
+            jsonb_build_object('firstName', ${firstName}::text, 'lastName', ${lastName}::text, 'role', ${role}::text))`
       ]);
       return res.status(201).json({ ok: true, employee: result[0][0] });
     }
@@ -114,8 +114,17 @@ module.exports = async function handler(req, res) {
     }
     return jsonError(res, 400, "Unsupported staff administration action");
   } catch (error) {
-    if (error?.code === "23505") return jsonError(res, 409, "That PIN or employee name is already in use");
-    console.error("Genesis staff administration error:", error?.message || "unknown error");
-    return jsonError(res, 503, "Staff administration service unavailable");
+    console.error("Genesis staff administration error:", {
+      message: error?.message || "unknown error",
+      code: error?.code || null,
+      constraint: error?.constraint || null,
+      detail: error?.detail || null,
+      requestMethod: req.method
+    });
+    if (error?.code === "23505" && error?.constraint === "employees_full_name_ci_unique")
+      return jsonError(res, 409, "An employee with this name already exists");
+    if (error?.code === "23505")
+      return jsonError(res, 409, "This employee conflicts with an existing record");
+    return jsonError(res, 503, "Staff could not be saved. The server recorded the technical error; please retry after the issue is resolved.");
   }
 };
