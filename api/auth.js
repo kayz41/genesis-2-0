@@ -1,6 +1,6 @@
 const crypto = require("node:crypto");
 const {
-  getSql, requiredSecret, pinFingerprint, hashPin, verifyPin, cookieHeader,
+  getSql, requiredSecret, hashPin, verifyPin, cookieHeader,
   createSession, readCookie, tokenHash, jsonError, SESSION_COOKIE,
   requireEmployee, validPin
 } = require("./_lib/security");
@@ -36,7 +36,6 @@ module.exports = async function handler(req, res) {
         return jsonError(res, 400, "Provide the owner's first name, last name and a PIN of 1 to 4 digits");
       }
 
-      const fingerprint = pinFingerprint(pin);
       const hash = await hashPin(pin);
       const token = crypto.randomBytes(32).toString("base64url");
       const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
@@ -47,8 +46,8 @@ module.exports = async function handler(req, res) {
       const created = await sql`
         WITH owner_created AS (
           INSERT INTO employees
-            (first_name, last_name, email, role, is_owner, pin_hash, pin_fingerprint, active, permissions)
-          SELECT ${firstName}, ${lastName}, NULL, 'admin', true, ${hash}, ${fingerprint}, true, '{"*":true}'::jsonb
+            (first_name, last_name, email, role, is_owner, pin_hash, active, permissions)
+          SELECT ${firstName}, ${lastName}, NULL, 'admin', true, ${hash}, true, '{"*":true}'::jsonb
           WHERE NOT EXISTS (SELECT 1 FROM employees)
           ON CONFLICT DO NOTHING
           RETURNING id, first_name, last_name, role, is_owner, active
@@ -88,12 +87,17 @@ module.exports = async function handler(req, res) {
     if (action === "login" && req.method === "POST") {
       const { pin } = req.body || {};
       if (!validPin(pin)) return jsonError(res, 400, "Enter your PIN");
+      // Check active accounts against their stored scrypt hashes; no fingerprint is used.
       const rows = await sql`SELECT id, first_name, last_name, role, is_owner, active, pin_hash
-        FROM employees WHERE pin_fingerprint = ${pinFingerprint(pin)} LIMIT 1`;
-      const employee = rows[0];
-      if (!employee || !employee.active || !employee.pin_hash || !(await verifyPin(pin, employee.pin_hash))) {
-        return jsonError(res, 401, "PIN not recognized");
+        FROM employees WHERE active = true AND pin_hash IS NOT NULL
+        ORDER BY is_owner DESC, role = 'admin' DESC`;
+      const matches = [];
+      for (const candidate of rows) {
+        if (await verifyPin(pin, candidate.pin_hash)) matches.push(candidate);
       }
+      if (matches.length > 1) return jsonError(res, 409, "This PIN is assigned to more than one active account. Ask the owner to give each account a unique PIN.");
+      const employee = matches[0];
+      if (!employee) return jsonError(res, 401, "PIN not recognized");
       const token = await createSession(sql, employee.id);
       await sql`INSERT INTO audit_events(actor_employee_id,actor_name_snapshot,action,entity_type,entity_id)
         VALUES (${employee.id}, ${employee.first_name + " " + employee.last_name}, 'STAFF_LOGIN', 'employee', ${employee.id})`;
