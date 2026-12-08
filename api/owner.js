@@ -1,4 +1,4 @@
-const { getSql, hashPin, pinFingerprint, validPin, requireEmployee, ACCESS_AREAS, jsonError } = require("./_lib/security");
+const { getSql, hashPin, validPin, requireEmployee, ACCESS_AREAS, jsonError } = require("./_lib/security");
 
 const isAdmin = employee => !!employee && (employee.is_owner === true || employee.role === "admin");
 const cleanName = value => typeof value === "string" ? value.trim().slice(0, 80) : "";
@@ -28,9 +28,9 @@ module.exports = async function handler(req, res) {
     const body = req.body || {};
     if (body.action === "set-my-pin") {
       if (!validPin(body.pin)) return jsonError(res, 400, "PIN must contain 1 to 4 digits");
-      const hash = await hashPin(body.pin), fingerprint = pinFingerprint(body.pin);
+      const hash = await hashPin(body.pin);
       await sql.transaction([
-        sql`UPDATE employees SET pin_hash = ${hash}, pin_fingerprint = ${fingerprint}, updated_at = now()
+        sql`UPDATE employees SET pin_hash = ${hash}, updated_at = now()
           WHERE id = ${actor.id} AND active = true`,
         sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id)
           VALUES (${actor.id}, ${actorName}, 'ADMIN_PIN_CHANGED', 'employee', ${actor.id})`
@@ -48,10 +48,10 @@ module.exports = async function handler(req, res) {
           Object.keys(permissions).some(key => !ACCESS_AREAS.includes(key)) ||
           Object.values(permissions).some(value => typeof value !== "boolean"))
         return jsonError(res, 400, "Select valid Back Office permissions");
-      const hash = await hashPin(pin), fingerprint = pinFingerprint(pin);
+      const hash = await hashPin(pin);
       const result = await sql.transaction([
-        sql`INSERT INTO employees (first_name, last_name, role, pin_hash, pin_fingerprint, active, permissions)
-          VALUES (${firstName}, ${lastName}, ${role}, ${hash}, ${fingerprint}, true, ${JSON.stringify(permissions)}::jsonb)
+        sql`INSERT INTO employees (first_name, last_name, role, pin_hash, active, permissions)
+          VALUES (${firstName}, ${lastName}, ${role}, ${hash}, true, ${JSON.stringify(permissions)}::jsonb)
           RETURNING id, first_name, last_name, role, active, is_owner, permissions`,
         sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, details)
           VALUES (${actor.id}, ${actorName}, 'EMPLOYEE_CREATED_AND_PIN_ASSIGNED', 'employee',
@@ -68,9 +68,9 @@ module.exports = async function handler(req, res) {
       if (target[0].is_owner && !actor.is_owner) return jsonError(res, 403, "Only the primary owner can manage the owner account");
       if (body.action === "set-pin") {
         if (!validPin(body.pin)) return jsonError(res, 400, "PIN must contain 1 to 4 digits");
-        const hash = await hashPin(body.pin), fingerprint = pinFingerprint(body.pin);
+        const hash = await hashPin(body.pin);
         await sql.transaction([
-          sql`UPDATE employees SET pin_hash = ${hash}, pin_fingerprint = ${fingerprint}, updated_at = now() WHERE id = ${employeeId}`,
+          sql`UPDATE employees SET pin_hash = ${hash}, updated_at = now() WHERE id = ${employeeId}`,
           sql`INSERT INTO audit_events (actor_employee_id, actor_name_snapshot, action, entity_type, entity_id)
             VALUES (${actor.id}, ${actorName}, 'STAFF_PIN_ASSIGNED_OR_RESET', 'employee', ${employeeId})`
         ]);
