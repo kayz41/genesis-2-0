@@ -18,9 +18,6 @@ function getSql() {
   const { neon } = require("@neondatabase/serverless");
   return neon(url);
 }
-function pinFingerprint(pin) {
-  return crypto.createHmac("sha256", requiredSecret("GENESIS_PIN_FINGERPRINT_KEY")).update(String(pin)).digest("hex");
-}
 async function hashPin(pin) {
   const salt = crypto.randomBytes(16), N = 16384, r = 8, p = 1;
   const key = await scrypt(String(pin), salt, 64, { N, r, p, maxmem: 64 * 1024 * 1024 });
@@ -88,4 +85,4 @@ async function requirePermission(req, sql, area) {
 
 function validPin(pin) { return typeof pin === "string" && /^[0-9]{1,4}$/.test(pin); }
 function jsonError(res, status, error) { return res.status(status).json({ ok: false, error }); }
-module.exports = { getDatabaseUrl, getSql, requiredSecret, pinFingerprint, hashPin, verifyPin, readCookie, cookieHeader, tokenHash, createSession, requireEmployee, requirePermission, effectivePermissions, ACCESS_AREAS, validPin, jsonError, SESSION_COOKIE };
+module.exports = { getDatabaseUrl, getSql, requiredSecret, hashPin, verifyPin, readCookie, cookieHeader, tokenHash, createSession, requireEmployee, requirePermission, effectivePermissions, ACCESS_AREAS, validPin, jsonError, SESSION_COOKIE };
