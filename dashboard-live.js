@@ -164,7 +164,7 @@ function showOwnerLogin(message){
   try{
    const login=await fetch("/api/dashboard-auth",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({action:"login",pin:value})});
    const data=await login.json();if(!login.ok||!data.ok)throw Error(data.error||"PIN not recognized.");
-   state.employee=login.employee;overlay.hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();if(!state.timer)state.timer=setInterval(refresh,1000);
+   state.employee=data.employee;overlay.hidden=true;if(shell)shell.style.visibility="visible";bindDashboard();await refresh();if(!state.timer)state.timer=setInterval(refresh,1000);
   }catch(err){error.textContent=err.message||"Unable to sign in.";pin.value="";pin.focus();}
   finally{submit.disabled=false;submit.textContent="OPEN LIVE DASHBOARD";}
  };
