@@ -13,8 +13,34 @@ module.exports = async function handler(req, res) {
     if (action === "login" && req.method === "POST") {
       const { pin } = req.body || {};
       if (typeof pin !== "string" || !/^[0-9]{1,4}$/.test(pin)) return jsonError(res, 400, "Enter your PIN");
-      let rows = await sql`SELECT id, first_name, last_name, role, is_owner, active, pin_hash FROM employees WHERE pin_fingerprint = ${pinFingerprint(pin)} LIMIT 1`;
+      const fingerprint = pinFingerprint(pin);
+      let rows = await sql`SELECT id, first_name, last_name, role, is_owner, active, pin_hash FROM employees WHERE pin_fingerprint = ${fingerprint} LIMIT 1`;
       let employee = rows[0];
+
+      // Self-heal fingerprints created before a Preview HMAC-key rotation.
+      // Verify stored scrypt hashes only when the indexed fingerprint lookup misses.
+      if (!employee) {
+        const candidates = await sql`SELECT id, first_name, last_name, role, is_owner, active, pin_hash
+          FROM employees WHERE active = true AND pin_hash IS NOT NULL`;
+        const matches = [];
+        for (const candidate of candidates) {
+          if (await verifyPin(pin, candidate.pin_hash)) matches.push(candidate);
+        }
+        if (matches.length === 1) {
+          const repaired = await sql`UPDATE employees
+            SET pin_fingerprint = ${fingerprint}, updated_at = now()
+            WHERE id = ${matches[0].id} AND active = true AND pin_hash = ${matches[0].pin_hash}
+            RETURNING id, first_name, last_name, role, is_owner, active, pin_hash`;
+          employee = repaired[0] || null;
+          if (employee) {
+            await sql`INSERT INTO audit_events(actor_employee_id,actor_name_snapshot,action,entity_type,entity_id,details)
+              VALUES (${employee.id},${employee.first_name + " " + employee.last_name},
+                'PIN_FINGERPRINT_REPAIRED','employee',${employee.id},
+                '{"reason":"verified_existing_pin_hash_after_fingerprint_key_rotation"}'::jsonb)`;
+          }
+        }
+      }
+
       // First use: create the administrator account with the temporary PIN 1.
       if (!employee) {
         const count = await sql`SELECT count(*)::int AS total FROM employees`;
@@ -55,6 +81,7 @@ module.exports = async function handler(req, res) {
     }
     return jsonError(res,400,"Unsupported authentication action");
   } catch (error) {
+    if (error?.code === "23505") return jsonError(res,409,"PIN fingerprint conflict; assign a unique staff PIN");
     console.error("Genesis authentication error:",error?.message||"unknown error");
     return jsonError(res,503,"Authentication service unavailable");
   }
