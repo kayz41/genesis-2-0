@@ -111,8 +111,28 @@ function query(){
  return params.toString();
 }
 async function refresh(){
- try{const d=await request("/api/owner-dashboard?"+query());render(d);state.offline=false;setLive(true);}
- catch(e){if(e.message==="Access denied")return;state.offline=true;setLive(false);}
+ let d;
+ try{
+  d=await request("/api/owner-dashboard?"+query());
+ }catch(e){
+  if(e.status===401||e.message==="Authentication required"){
+   state.offline=false;
+   const pill=$("#live-status");
+   if(pill){pill.textContent="● SIGN-IN REQUIRED";pill.style.color="var(--gold)";}
+   return;
+  }
+  if(e.status===403){
+   state.offline=false;
+   const pill=$("#live-status");
+   if(pill){pill.textContent="● ACCESS RESTRICTED";pill.style.color="var(--gold)";}
+   return;
+  }
+  state.offline=true;setLive(false);return;
+ }
+ // The API has responded successfully. Keep transport health separate from UI rendering.
+ state.offline=false;setLive(true);
+ try{render(d);}
+ catch(e){console.error("Genesis dashboard rendering error:",e);}
 }
 function exportReport(){const a=document.createElement("a");a.href="/api/owner-dashboard?"+query()+"&export=csv";a.download="genesis-owner-report.csv";document.body.appendChild(a);a.click();a.remove();}
 function bindDashboard(){
