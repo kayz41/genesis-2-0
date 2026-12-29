@@ -8,7 +8,7 @@ const dateText=v=>v?new Date(v).toLocaleString(undefined,{dateStyle:"medium",tim
 async function request(url){
  const r=await fetch(url,{credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"}});
  if(r.status===401){const e=Error("Authentication required");e.status=401;throw e;}
- if(r.status===403)throw Error("Your account is signed in but does not have Owner Dashboard permission.");
+ if(r.status===403){const e=Error("Your account is signed in but does not have Owner Dashboard permission.");e.status=403;throw e;}
  const type=r.headers.get("content-type")||"";
  if(!r.ok)throw Error("Dashboard request failed ("+r.status+")");
  if(type.includes("text/csv"))return r.text();
