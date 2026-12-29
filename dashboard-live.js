@@ -120,12 +120,12 @@ function bindDashboard(){
  const title=$(".heading h1");if(title)title.textContent="Owner dashboard";
  const crumb=$(".crumb");if(crumb)crumb.textContent="Salon de Styles / Management / "+(state.employee?.role||"Owner");
  const avatar=$(".avatar");if(avatar)avatar.textContent=(state.employee?.firstName||"O")[0].toUpperCase();
- $(".nav button").forEach(b=>b.addEventListener("click",()=>{$(".nav button").forEach(x=>x.classList.remove("active"));$(".page").forEach(x=>x.classList.remove("active"));b.classList.add("active");$("#"+b.dataset.page)?.classList.add("active");window.scrollTo({top:0,behavior:"smooth"});}));
+ $$(".nav button").forEach(b=>b.addEventListener("click",()=>{$$(".nav button").forEach(x=>x.classList.remove("active"));$$(".page").forEach(x=>x.classList.remove("active"));b.classList.add("active");$("#"+b.dataset.page)?.classList.add("active");window.scrollTo({top:0,behavior:"smooth"});}));
  $("#range").addEventListener("change",e=>{state.period=e.target.value;const custom=state.period==="custom";$("#start-date").hidden=!custom;$("#end-date").hidden=!custom;if(!custom)refresh();});
  $("#start-date").addEventListener("change",e=>{state.start=e.target.value;if(state.end)refresh();});
  $("#end-date").addEventListener("change",e=>{state.end=e.target.value;if(state.start)refresh();});
  $("#export").addEventListener("click",exportReport);
- $("#search").addEventListener("input",e=>{$("#logs tr").forEach(r=>r.style.display=r.textContent.toLowerCase().includes(e.target.value.toLowerCase())?"":"none");});
+ $("#search").addEventListener("input",e=>{$$("#logs tr").forEach(r=>r.style.display=r.textContent.toLowerCase().includes(e.target.value.toLowerCase())?"":"none");});
 }
 function showOwnerLogin(message){
  const overlay=$("#owner-auth"),form=$("#owner-auth-form"),pin=$("#owner-pin"),error=$("#owner-auth-error"),shell=$(".shell");
