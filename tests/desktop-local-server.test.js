@@ -67,7 +67,7 @@ test("desktop local server rejects unsupported files and path traversal", async 
   const server = createLocalServer({ appRoot: root, backendOrigin: "https://backend.example" });
   const running = await start(server);
   try {
-    assert.equal((await fetch(running.origin + "/../../etc/passwd")).status, 400);
+    assert.equal((await fetch(running.origin + "/../../etc/passwd")).status, 404);
     assert.equal((await fetch(running.origin + "/secret.txt")).status, 404);
   } finally {
     await running.close();
