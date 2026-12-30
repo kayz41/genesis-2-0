@@ -1,13 +1,15 @@
 const { app, BrowserWindow, ipcMain, session, shell } = require("electron");
 const path = require("node:path");
+const { createLocalServer, listenLocal } = require("./local-server.cjs");
 
-const APP_URL = process.env.GENESIS_APP_URL || "https://genesis-2-0-lac.vercel.app/pos.html";
-const trustedOrigin = new URL(APP_URL).origin;
+const BACKEND_URL = process.env.GENESIS_APP_URL || "https://genesis-2-0-lac.vercel.app";
+const backendOrigin = new URL(BACKEND_URL).origin;
+let localServer;
 
-function isTrustedUrl(rawUrl) {
+function isTrustedUrl(rawUrl, localOrigin) {
   try {
     const url = new URL(rawUrl);
-    return url.protocol === "https:" && url.origin === trustedOrigin;
+    return url.origin === localOrigin && url.protocol === "http:";
   } catch {
     return false;
   }
@@ -24,7 +26,7 @@ function openExternal(rawUrl) {
   }
 }
 
-function createWindow() {
+async function createWindow(localUrl) {
   const win = new BrowserWindow({
     width: 1440,
     height: 960,
@@ -45,42 +47,49 @@ function createWindow() {
   });
 
   win.once("ready-to-show", () => win.show());
-
   win.webContents.setWindowOpenHandler(({ url }) => {
     openExternal(url);
     return { action: "deny" };
   });
-
   win.webContents.on("will-navigate", (event, url) => {
-    if (!isTrustedUrl(url)) {
+    if (!isTrustedUrl(url, localUrl.origin)) {
       event.preventDefault();
       openExternal(url);
     }
   });
-
   win.webContents.on("will-redirect", (event, url) => {
-    if (!isTrustedUrl(url)) {
+    if (!isTrustedUrl(url, localUrl.origin)) {
       event.preventDefault();
       openExternal(url);
     }
   });
 
-  win.loadURL(APP_URL);
+  await win.loadURL(localUrl.toString());
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   app.setAppUserModelId("com.projectgenesis.desktop");
   ipcMain.handle("genesis:version", () => app.getVersion());
+  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
 
-  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
-    callback(false);
+  localServer = createLocalServer({
+    appRoot: app.getAppPath(),
+    backendOrigin
   });
+  const address = await listenLocal(localServer);
+  const localUrl = new URL(`http://127.0.0.1:${address.port}/pos.html`);
+  await createWindow(localUrl);
 
-  createWindow();
-
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  app.on("activate", async () => {
+    if (BrowserWindow.getAllWindows().length === 0) await createWindow(localUrl);
   });
+}).catch(error => {
+  console.error("Project Genesis failed to start:", error);
+  app.quit();
+});
+
+app.on("before-quit", () => {
+  if (localServer) localServer.close();
 });
 
 app.on("window-all-closed", () => {
