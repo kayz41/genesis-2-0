@@ -1,34 +1,29 @@
-# Project Genesis Desktop (Windows)
+# Project Genesis Windows desktop
 
-The desktop client currently packages the existing Genesis Reception POS in a secure Electron window. The UI and authenticated API remain hosted by the Genesis Vercel application; Neon remains the shared database.
+The Electron application now serves the Reception POS files from the installed application on a loopback-only local HTTP server. This means the POS interface itself is packaged with the Windows application instead of being loaded from a remote website.
 
-## Requirements
+## Backend connectivity
 
-- Windows 10/11 x64
-- Node.js 20 or newer
-- npm
+At this milestone, authenticated API requests under `/api/*` are securely proxied from the local app to the configured Genesis HTTPS backend. The backend remains responsible for authorization, sessions, and Neon database access. An internet connection is therefore still required for live data and transactions.
 
-## Run locally
+The default backend is the verified Genesis production domain:
+
+`https://genesis-2-0-lac.vercel.app`
+
+Set `GENESIS_APP_URL` to another trusted Genesis backend origin when testing a separate environment. Do not put database credentials in the desktop application.
+
+## Current limitations
+
+- Offline transaction storage and synchronization are not implemented yet.
+- Receipt printing currently uses the existing POS/browser print flow; native printer discovery is a later milestone.
+- Payment provider integrations must be validated against real provider credentials before production use.
+- The production Neon branch must be provisioned with the Genesis schema and configured safely before the desktop app is used for live salon operations.
+
+## Build
 
 ```powershell
 npm install
-$env:GENESIS_APP_URL = "https://genesis-2-0-lac.vercel.app/pos.html"
+npm test
 npm run desktop
-```
-
-## Build the Windows installer
-
-```powershell
-npm install
 npm run desktop:dist:win
 ```
-
-The NSIS installer is written to `release/`. It installs Project Genesis and creates Start Menu and optional desktop shortcuts.
-
-## Configuration
-
-Set `GENESIS_APP_URL` before launching to point the desktop shell at a verified Genesis deployment. The shell only permits navigation within that HTTPS origin. Links to other websites open in the system browser.
-
-## Current boundary
-
-This is the first desktop packaging milestone, not offline mode. It requires an internet connection and the hosted Genesis API. Local encrypted storage, offline order capture, sync conflict handling, auto-update, and native printer integration remain separate milestones and must be implemented and tested before offline/production claims.
