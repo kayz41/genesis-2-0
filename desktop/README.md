@@ -6,9 +6,9 @@ The Electron application now serves the Reception POS files from the installed a
 
 At this milestone, authenticated API requests under `/api/*` are securely proxied from the local app to the configured Genesis HTTPS backend. The backend remains responsible for authorization, sessions, and Neon database access. An internet connection is therefore still required for live data and transactions.
 
-The default backend is the verified Genesis production domain:
+The default backend is the Genesis Preview project. It is for development and validation only:
 
-`https://genesis-2-0-lac.vercel.app`
+`https://genesis-preview-xi.vercel.app`
 
 Set `GENESIS_APP_URL` to another trusted Genesis backend origin when testing a separate environment. Do not put database credentials in the desktop application.
 
