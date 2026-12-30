@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, session, shell } = require("electron");
 const path = require("node:path");
 const { createLocalServer, listenLocal } = require("./local-server.cjs");
 
-const BACKEND_URL = process.env.GENESIS_APP_URL || "https://genesis-2-0-lac.vercel.app";
+const BACKEND_URL = process.env.GENESIS_APP_URL || "https://genesis-preview-xi.vercel.app";
 const backendOrigin = new URL(BACKEND_URL).origin;
 let localServer;
 
