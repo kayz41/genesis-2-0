@@ -37,6 +37,10 @@ jobs:
           $AuditExit = $LASTEXITCODE
           Get-Content npm-audit.json -Raw
           Write-Host "npm audit exit code: $AuditExit"
+          npm audit --omit=dev --json > npm-audit-production.json
+          $ProductionAuditExit = $LASTEXITCODE
+          Get-Content npm-audit-production.json -Raw
+          Write-Host "Production npm audit exit code: $ProductionAuditExit"
           exit 0
       - name: Run automated tests
         run: npm test
