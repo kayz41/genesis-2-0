@@ -22,7 +22,7 @@ function createLocalServer({appRoot, localStore}) {
      for await(const chunk of req){size+=chunk.length;if(size>1024*1024){res.writeHead(413).end("Request too large");return;}chunks.push(chunk);}
      if(chunks.length){body=JSON.parse(Buffer.concat(chunks).toString("utf8"));if(!body||typeof body!=="object"||Array.isArray(body))throw new Error("Invalid JSON body");}
     }
-    const headers={cookie:req.headers.cookie||""};
+    const headers={cookie:req.headers.cookie||"",remoteAddress:req.socket.remoteAddress||"local"};
     const out=await localStore.handle({method:req.method,url:req.url,headers,body});
     res.writeHead(out.status,{"Content-Type":"application/json; charset=utf-8",...out.headers});
     res.end(JSON.stringify(out.body));
