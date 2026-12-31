@@ -57,6 +57,18 @@ CREATE INDEX IF NOT EXISTS audit_created_idx ON audit_events(created_at DESC);
 function createLocalStore({userDataPath}) {
  let db, databasePath, SQLCtor;
  const loginAttempts=new Map();
+ const migrateDatabase=target=>{
+  target.run(schema);
+  const hasColumn=(table,column)=>{
+   const q=target.prepare("PRAGMA table_info("+table+")");let found=false;
+   try{while(q.step()){if(q.getAsObject().name===column)found=true;}}finally{q.free();}
+   return found;
+  };
+  if(!hasColumn("employees","must_change_pin"))target.run("ALTER TABLE employees ADD COLUMN must_change_pin INTEGER NOT NULL DEFAULT 0");
+  if(!hasColumn("payouts","session_id"))target.run("ALTER TABLE payouts ADD COLUMN session_id TEXT REFERENCES cashier_sessions(id)");
+  if(!hasColumn("orders","customer_id"))target.run("ALTER TABLE orders ADD COLUMN customer_id TEXT REFERENCES customers(id)");
+  if(!hasColumn("order_items","product_id"))target.run("ALTER TABLE order_items ADD COLUMN product_id TEXT REFERENCES products(id)");
+ };
  const persist=()=>{
   const bytes=db.export(),tmp=databasePath+".tmp";
   fs.writeFileSync(tmp,Buffer.from(bytes));fs.renameSync(tmp,databasePath);
@@ -422,12 +434,7 @@ function createLocalStore({userDataPath}) {
   const SQL=await initSqlJs({wasmBinary:fs.readFileSync(require.resolve("sql.js/dist/sql-wasm.wasm"))});
   SQLCtor=SQL;
   db=fs.existsSync(databasePath)?new SQL.Database(fs.readFileSync(databasePath)):new SQL.Database();
-  db.run(schema);
-  const hasColumn=(table,column)=>exec("PRAGMA table_info("+table+")").some(row=>row.name===column);
-  if(!hasColumn("employees","must_change_pin"))run("ALTER TABLE employees ADD COLUMN must_change_pin INTEGER NOT NULL DEFAULT 0");
-  if(!hasColumn("payouts","session_id"))run("ALTER TABLE payouts ADD COLUMN session_id TEXT REFERENCES cashier_sessions(id)");
-  if(!hasColumn("orders","customer_id"))run("ALTER TABLE orders ADD COLUMN customer_id TEXT REFERENCES customers(id)");
-  if(!hasColumn("order_items","product_id"))run("ALTER TABLE order_items ADD COLUMN product_id TEXT REFERENCES products(id)");
+  migrateDatabase(db);
   if(!exec("SELECT id FROM employees LIMIT 1").length){
    const eid=id();run("INSERT INTO employees(id,first_name,last_name,role,is_owner,must_change_pin,pin_hash,active,permissions,created_at) VALUES(?,?,?,'admin',1,1,?,1,'{}',?)",[eid,"Salon","Administrator",hashPin("1"),now()]);
    audit(null,"DEFAULT_OWNER_CREATED","employee",eid,{temporaryPin:true});
@@ -443,6 +450,7 @@ function createLocalStore({userDataPath}) {
  const restoreFrom=filePath=>{
   const bytes=fs.readFileSync(filePath),restored=new SQLCtor.Database(bytes);
   try{
+   migrateDatabase(restored);
    const integrity=restored.exec("PRAGMA integrity_check");
    if(integrity[0]?.values?.[0]?.[0]!=="ok")throw new Error("Backup database failed integrity verification");
    const required=["employees","orders","order_items","payments","audit_events"];
