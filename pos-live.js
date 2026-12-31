@@ -135,8 +135,14 @@ async function login(){
  }catch(e){S.employee=null;staff=null;top();text("loginError",e.message);}
 }
 async function logout(){
- try{if(S.session)await api("/api/pos",{action:"close-cashier"});await api("/api/auth",{action:"logout"});}
- catch(e){alert(e.message);return;}
+ try{
+  if(S.session){
+   const summary=await api("/api/pos?action=cashier-summary&sessionId="+encodeURIComponent(S.session.id));
+   if(summary.cashCountedUgx===null){alert("Record the closing cash count before signing out.");await show("cashout");return;}
+   await api("/api/pos",{action:"close-cashier"});
+  }
+  await api("/api/auth",{action:"logout"});
+ }catch(e){alert(e.message);return;}
  S.employee=null;S.access={};S.session=null;S.orders=[];orders=[];sessionOpen=false;staff=null;top();show("login");
 }
 function catalog(){
