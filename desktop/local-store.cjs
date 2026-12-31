@@ -238,7 +238,11 @@ function createLocalStore({userDataPath}) {
      run("INSERT INTO orders(id,order_number,ticket_number,status,cashier_employee_id,cashier_name_snapshot,cashier_session_id,customer_id,subtotal_ugx,gratuity_ugx,total_ugx,balance_ugx,payment_reference,occurred_at,created_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?,?,?,?)",[oid,ref,ref,actor.id,nameOf(actor),s.id,body.customerId||null,subtotal,gratuity,total,total,body.paymentReference||null,now(),now()]);
      for(const l of prepared){
       const lineId=id();
-      run("INSERT INTO order_items VALUES(?,?,?,?,?,?,?,?,?,?)",[lineId,oid,l.service.id,l.service.name,l.service.category_name,l.price,l.quantity,l.total,l.stylist?.id||null,l.stylist?.display_name||null]);
+      run("INSERT INTO order_items(id,order_id,service_id,product_id,service_name_snapshot,category_name_snapshot,unit_price_ugx,quantity,line_total_ugx,stylist_id,stylist_name_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?,?)",[lineId,oid,l.service.id,l.product?.id||null,l.service.name,l.service.category_name,l.price,l.quantity,l.total,l.stylist?.id||null,l.stylist?.display_name||null]);
+      if(l.product){
+       run("UPDATE products SET quantity=quantity-? WHERE id=? AND quantity>=?",[l.quantity,l.product.id,l.quantity]);
+       run("INSERT INTO product_stock_movements VALUES(?,?,?,?,?,?)",[id(),l.product.id,-l.quantity,"Sale "+ref,actor.id,now()]);
+      }
       if(l.stylist){
        const rule=exec("SELECT * FROM commission_rules WHERE service_id=? AND active=1 AND (stylist_id=? OR stylist_id IS NULL) ORDER BY CASE WHEN stylist_id IS NULL THEN 1 ELSE 0 END LIMIT 1",[l.service.id,l.stylist.id])[0];
        if(rule){const commission=Math.floor(l.total*rule.rate_basis_points/10000)+rule.flat_ugx*l.quantity;if(commission>0)run("INSERT INTO commission_ledger VALUES(?,?,?,?,?,'accrual','pending',?)",[id(),oid,lineId,l.stylist.id,commission,now()]);}
