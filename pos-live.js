@@ -26,11 +26,18 @@ function showPlaceholder(title,description){
 }
 async function showLocalPanel(id){
  const host=$("placeholderMessage");
- const titles={cashdrawer:"Cash drawer movements",refund:"Refund a payment",payout:"Record a payout",customers:"Customer records",timecard:"Employee time clock",inventory:"Inventory control",appointments:"Appointments"};
+ const titles={cashdrawer:"Cash drawer movements",refund:"Refund a payment",payout:"Record a payout",customers:"Customer records",timecard:"Employee time clock",inventory:"Inventory control",appointments:"Appointments",giftcard:"Gift cards"};
  text("placeholderTitle",titles[id]||"Salon workspace");
  text("placeholderDescription","Saved locally on this computer. No internet connection is required.");
  view("panel-placeholder");
  const button='<button class="btn gold" id="localPanelSave">SAVE</button>';
+ if(id==="giftcard"){
+  if(!S.employee?.isOwner&&S.employee?.role!=="admin"){host.innerHTML="<p>Administrator access is required to issue and view gift cards.</p>";return;}
+  const b=await api("/api/pos?action=gift-cards");
+  host.innerHTML='<div class="notice">Gift-card codes are displayed only once at issue time. Store the code securely; the database stores a one-way hash.</div><div class="grid two"><div class="field"><label>Gift-card value (UGX)</label><input id="giftCardAmount" type="number" min="1000" max="100000000" step="1000" placeholder="e.g. 50000"></div><div class="field"><label>Minimum value</label><input value="UGX 1,000" disabled></div></div><button class="btn gold" id="issueGiftCard">ISSUE GIFT CARD</button><div id="giftCardIssued" class="notice" hidden></div><h3>Gift-card balances</h3><div class="tablewrap">'+(b.giftCards||[]).map(x=>'<div class="sumrow"><span><b>•••• '+esc(x.code_last4)+'</b><small>Issued '+new Date(x.created_at).toLocaleString()+'</small></span><span>'+cash(x.balance_ugx)+' remaining<small>'+esc(x.status)+' · Original '+cash(x.initial_balance_ugx)+'</small></span></div>').join('')+'</div>';
+  $("issueGiftCard").onclick=async()=>{const amountUgx=Number($("giftCardAmount").value);if(!Number.isSafeInteger(amountUgx)||amountUgx<1000){alert("Enter a whole-number gift-card value of at least UGX 1,000.");return;}if(!confirm("Issue a gift card for "+cash(amountUgx)+"? The code will be shown once."))return;try{const r=await api("/api/pos",{action:"issue-gift-card",amountUgx});const box=$("giftCardIssued");box.hidden=false;box.innerHTML='<b>Gift card issued. Copy this code now; it cannot be retrieved later.</b><p><code>'+esc(r.giftCard.code)+'</code></p><button class="btn" id="copyGiftCardCode">COPY CODE</button>'; $("copyGiftCardCode").onclick=async()=>{try{await navigator.clipboard.writeText(r.giftCard.code);alert("Gift-card code copied.");}catch{alert("Clipboard unavailable; copy the code manually.");}};$("giftCardAmount").value="";}catch(e){alert(e.message);}};
+  return;
+ }
  if(id==="customers"){
   const b=await api("/api/pos?action=customers");
   host.innerHTML='<div class="grid two"><div class="field"><label>First name</label><input id="custFirst"></div><div class="field"><label>Last name</label><input id="custLast"></div><div class="field"><label>Phone</label><input id="custPhone"></div><div class="field"><label>Email</label><input id="custEmail"></div><div class="field"><label>Notes</label><input id="custNotes"></div></div>'+button+'<h3>Saved customers</h3><div class="tablewrap">'+(b.customers||[]).map(x=>'<div class="sumrow"><span><b>'+esc(x.first_name+' '+(x.last_name||''))+'</b><small> '+esc(x.phone||'')+' · '+Number(x.visit_count||0)+' recorded visits</small></span><span>'+esc(x.email||'')+'<small> Lifetime spend: '+cash(x.total_spend||0)+(x.last_visit?' · Last visit: '+new Date(x.last_visit).toLocaleDateString():'')+'</small></span></div>').join('')+'</div>';
@@ -97,10 +104,10 @@ async function show(id){
    sessionOpen=true;openedAt=new Date(S.session.started_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});openedDate=new Date(S.session.started_at).toLocaleDateString();
   }
   if(["recall","settlement","reports","cashout"].includes(id))await ordersLoad();
-  if(["cashdrawer","refund","payout","customers","timecard","inventory","appointments"].includes(id)){
+  if(["cashdrawer","refund","payout","customers","timecard","inventory","appointments","giftcard"].includes(id)){
    await showLocalPanel(id);updateMenuLocks();return;
   }
-  if(["giftcard","exit"].includes(id)){
+  if(id==="exit"){
    const labels={giftcard:"Gift Cards",exit:"Exit"};
    const descriptions={giftcard:"Gift card issuance and redemption are not implemented in this release.",exit:"Use the window close control to exit Salon De Styles."};
    showPlaceholder(labels[id],descriptions[id]);updateMenuLocks();return;
