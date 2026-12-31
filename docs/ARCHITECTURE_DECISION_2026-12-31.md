@@ -77,3 +77,21 @@ Internal repository, engineering documentation, code namespace and project owner
 ## 7. Current release disposition
 
 The existing Electron installer is a development/test build only. Keep it installed if useful for comparison, but do not use it for live transactions. It can be uninstalled after the replacement build has been installed and verified.
+
+## 8. Implementation decision — embedded SQLite local-first runtime
+
+**Supersedes the provisional Firebird target in Sections 2 and 6 for the first production desktop release.**
+
+The inspected ZeusPOS files confirm a Firebird 2.5.9 environment, but do not establish a safe, redistributable embedded Firebird package for this independent application. The observed database is a reference for business concepts and workflows, not a requirement to reuse its engine or proprietary schema.
+
+For the first Salon De Styles standalone Windows release, use an embedded SQLite database through the pure WebAssembly `sql.js` runtime:
+- No separately installed database service or port is required.
+- Database file lives under Electron's per-user `userData` directory.
+- The Electron main process owns database initialization and all database access; the renderer only calls the loopback local API.
+- Normal login and local transactions must not call Neon, Vercel or the internet.
+- Use SQLite transactions for multi-record financial operations and persist changes to disk.
+- Keep the schema independent of ZeusPOS; do not copy Zeus records, credentials or protected assets.
+
+This is an intentional local-first implementation choice for a single-workstation salon POS. If multi-terminal shared database access becomes a required release feature, evaluate a properly supported Firebird server deployment as a separately tested architecture; do not point multiple PCs at one SQLite file over a network share.
+
+SQLite is not a drop-in replacement for Firebird. Data migration from Zeus must be a separately authorized export/import project with explicit mapping, reconciliation and backup verification. The current implementation is a foundation and must not be used for live financial operations until the remaining feature and acceptance gates in `desktop/README.md` pass.
