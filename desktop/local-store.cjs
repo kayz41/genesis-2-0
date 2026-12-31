@@ -223,7 +223,7 @@ function createLocalStore({userDataPath}) {
     return fail(400,"Unsupported read action");
    }
    if(p==="/api/pos"&&method==="POST"){
-    const action=body.action,area=["manage-service","manage-category"].includes(action)?"services":action==="manage-stylist"?"stylists":action==="manage-customer"?"customers":["manage-inventory-item","stock-adjust","manage-product","product-stock-adjust"].includes(action)?"inventory":action==="manage-appointment"?"appointments":action==="manage-commission-rule"?"reports":action==="timeclock"?"timecard":action==="create-refund"?"void":["open-cashier","close-cashier","create-payout","cash-movement"].includes(action)?"cashier":["update-settings","update-system-settings"].includes(action)?"settings":action==="void-order"?"void":"orders";
+    const action=body.action,area=["manage-service","manage-category"].includes(action)?"services":action==="manage-stylist"?"stylists":action==="manage-customer"?"customers":["manage-inventory-item","stock-adjust","manage-product","product-stock-adjust"].includes(action)?"inventory":action==="manage-appointment"?"appointments":["manage-commission-rule","pay-commission"].includes(action)?"reports":action==="timeclock"?"timecard":action==="create-refund"?"void":["open-cashier","close-cashier","create-payout","cash-movement"].includes(action)?"cashier":["update-settings","update-system-settings"].includes(action)?"settings":action==="void-order"?"void":"orders";
     if(!perms[area])return fail(403,"You do not have access to this area");
     if(action==="open-cashier"){
      if(exec("SELECT id FROM cashier_sessions WHERE status='open'").length)return fail(409,"A cashier session is already open");
