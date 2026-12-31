@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: salon-desktop-validation-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows-test-and-package:
     runs-on: windows-latest
