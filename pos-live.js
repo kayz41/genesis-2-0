@@ -176,7 +176,7 @@ function renderLines(){
  body.querySelectorAll("[data-up]").forEach(x=>x.onclick=()=>{const l=S.lines[+x.dataset.up];l.qty=Math.min(100,l.qty+1);renderLines();});
  body.querySelectorAll("[data-down]").forEach(x=>x.onclick=()=>{const l=S.lines[+x.dataset.down];l.qty=Math.max(1,l.qty-1);renderLines();});
  body.querySelectorAll("[data-remove]").forEach(x=>x.onclick=()=>{S.lines.splice(+x.dataset.remove,1);renderLines();});
- const subtotal=S.lines.reduce((n,l)=>n+l.price*l.qty,0),discount=Math.max(0,Math.trunc(Number($("discountAmount")?.value||0))),total=Math.max(0,subtotal-discount);if($("discountControls"))$("discountControls").hidden=!can("backoffice");text("subtotal",cash(subtotal));text("discountValue",cash(discount));text("total",cash(total));lines=S.lines;
+ const subtotal=S.lines.reduce((n,l)=>n+l.price*l.qty,0),discount=Math.max(0,Math.trunc(Number($("discountAmount")?.value||0))),total=Math.max(0,subtotal-discount);if($("discountControls"))$("discountControls").hidden=!(S.employee?.isOwner||S.employee?.role==="admin");text("subtotal",cash(subtotal));text("discountValue",cash(discount));text("total",cash(total));lines=S.lines;
 }
 async function saveOrder(){
  if(!S.lines.length){alert("Add at least one service.");return;}
