@@ -229,9 +229,9 @@ async function pay(){
  catch(e){alert(e.message);}
 }
 async function reports(){
- const b=await api("/api/pos?action=reports");text("reportSales",cash(b.today?.collected_ugx||0));text("reportOrders",(b.today?.order_count||0)+" orders today");text("reportScope",can("backoffice")?"Administrator · all employees":"Your own sales only");
+ const b=await api("/api/pos?action=reports");text("reportSales",cash(b.today?.net_collected_ugx??b.today?.collected_ugx??0));text("reportOrders",(b.today?.order_count||0)+" orders today");text("reportScope",can("backoffice")?"Administrator · all employees":"Your own sales only");
  let p=$("reportMethods");if(!p){p=document.createElement("p");p.id="reportMethods";p.className="muted";$("reportSales").parentElement.appendChild(p);}
- p.textContent=(b.paymentMethods||[]).map(x=>x.method+": "+cash(x.amount_ugx)).join(" · ");
+ p.textContent=(b.paymentMethods||[]).map(x=>x.method+": "+cash(x.amount_ugx)).join(" · ")+" · Refunds: "+cash(b.refundsUgx||0)+" · Payouts: "+cash(b.payoutsUgx||0);
 }
 async function cashout(){
  const mine=S.session?S.orders.filter(o=>o.sessionId===S.session.id):[];
