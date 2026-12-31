@@ -13,7 +13,7 @@ async function api(url,body){
 function text(id,v){if($(id))$(id).textContent=v??"";}
 function can(a){return !!S.access[a]||!!S.employee?.isOwner||S.employee?.role==="admin";}
 function top(){text("topStaff",S.employee?S.employee.firstName+" "+S.employee.lastName+" · "+S.employee.role.toUpperCase():"Not signed in");}
-function legacyOrder(o){return {dbId:o.id,id:o.order_number,customerId:o.customer_id||null,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",reference:o.payment_reference||"",sessionId:o.cashier_session_id,lines:(o.items||[]).map(i=>({itemId:i.id,service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
+function legacyOrder(o){return {dbId:o.id,id:o.order_number,customerId:o.customer_id||null,subtotal:Number(o.subtotal_ugx||o.total_ugx),discount:Number(o.discount_ugx||0),time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",reference:o.payment_reference||"",sessionId:o.cashier_session_id,lines:(o.items||[]).map(i=>({itemId:i.id,service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
 async function bootstrap(){const b=await api("/api/pos?action=bootstrap");S.services=b.services||[];S.stylists=b.stylists||[];S.categories=b.categories||[];S.customers=b.customers||[];S.products=b.products||[];S.session=b.cashierSession||null;S.settings=b.settings||null;S.systemSettings=b.systemSettings||null;document.documentElement.style.setProperty("--receipt-width",(S.systemSettings?.paperWidthMm||80)+"mm");barbers=S.stylists.map(x=>x.display_name);services=S.services.map(x=>({id:x.id,name:x.name,category:x.category_name||"General",price:Number(x.price_ugx)}));if($("orderCustomer"))$("orderCustomer").innerHTML='<option value="">Walk-in customer</option>'+S.customers.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.first_name+" "+(x.last_name||"")+" · "+(x.phone||""))+'</option>').join("");}
 async function ordersLoad(){const b=await api("/api/pos?action=orders&limit=200");S.orders=(b.orders||[]).map(legacyOrder);orders=S.orders;}
 function main(){text("menuSessionTitle",S.employee?(S.session?"Cashier session open · ":"Signed in · ")+S.employee.firstName+" "+S.employee.lastName:"No cashier signed in");text("menuSessionDetail",S.session?"Session opened "+new Date(S.session.started_at).toLocaleString():"Sign in to open a cashier session.");text("orderCashier",S.session?"Session open · "+(S.employee?.firstName||""):"No open cashier session");}
@@ -176,14 +176,14 @@ function renderLines(){
  body.querySelectorAll("[data-up]").forEach(x=>x.onclick=()=>{const l=S.lines[+x.dataset.up];l.qty=Math.min(100,l.qty+1);renderLines();});
  body.querySelectorAll("[data-down]").forEach(x=>x.onclick=()=>{const l=S.lines[+x.dataset.down];l.qty=Math.max(1,l.qty-1);renderLines();});
  body.querySelectorAll("[data-remove]").forEach(x=>x.onclick=()=>{S.lines.splice(+x.dataset.remove,1);renderLines();});
- const total=S.lines.reduce((n,l)=>n+l.price*l.qty,0);text("subtotal",cash(total));text("total",cash(total));lines=S.lines;
+ const subtotal=S.lines.reduce((n,l)=>n+l.price*l.qty,0),discount=Math.max(0,Math.trunc(Number($("discountAmount")?.value||0))),total=Math.max(0,subtotal-discount);if($("discountControls"))$("discountControls").hidden=!can("backoffice");text("subtotal",cash(subtotal));text("discountValue",cash(discount));text("total",cash(total));lines=S.lines;
 }
 async function saveOrder(){
  if(!S.lines.length){alert("Add at least one service.");return;}
  try{
-  const b=await api("/api/pos",{action:"create-order",items:S.lines.map(l=>({serviceId:l.serviceId,productId:l.productId||null,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price})),customerId:$("orderCustomer")?.value||null,paymentReference:$("paymentRef").value.trim()});
-  const o={id:b.order.orderNumber,dbId:b.order.id,time:new Date().toLocaleTimeString(),date:new Date().toLocaleDateString(),cashier:staff,total:b.order.totalUgx,amountPaid:0,balance:b.order.balanceUgx,status:"PENDING",payment:"Unpaid",reference:$("paymentRef").value.trim(),lines:S.lines.map(l=>({...l}))};
-  S.lines=[];lines=[];await bootstrap();await ordersLoad();lastOrder=o;$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");renderLines();
+  const b=await api("/api/pos",{action:"create-order",items:S.lines.map(l=>({serviceId:l.serviceId,productId:l.productId||null,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price})),customerId:$("orderCustomer")?.value||null,discountUgx:Number($("discountAmount")?.value||0),discountReason:$("discountReason")?.value.trim()||"",paymentReference:$("paymentRef").value.trim()});
+  const o={id:b.order.orderNumber,dbId:b.order.id,time:new Date().toLocaleTimeString(),date:new Date().toLocaleDateString(),cashier:staff,subtotal:b.order.subtotalUgx,discount:b.order.discountUgx||0,total:b.order.totalUgx,amountPaid:0,balance:b.order.balanceUgx,status:"PENDING",payment:"Unpaid",reference:$("paymentRef").value.trim(),lines:S.lines.map(l=>({...l}))};
+  S.lines=[];lines=[];if($("discountAmount"))$("discountAmount").value="0";if($("discountReason"))$("discountReason").value="";await bootstrap();await ordersLoad();lastOrder=o;$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");renderLines();
  }catch(e){alert(e.message);}
 }
 function recall(){
@@ -315,7 +315,8 @@ async function employeesRender(){
 function bind(){
  $("signIn").onclick=login;$("staffPin").maxLength=4;$("employee")?.closest(".field")?.classList.add("hide");
  $("staffPin").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.stopImmediatePropagation();login();}},true);
- $("saveNew").onclick=saveOrder;$("addMen").onclick=()=>{};$("addChild").onclick=()=>{};
+ $("saveNew").onclick=saveOrder;
+ $("discountAmount")?.addEventListener("input",renderLines);$("addMen").onclick=()=>{};$("addChild").onclick=()=>{};
  $("orderBackMain").onclick=()=>{if(S.lines.length&&!confirm("Leave Order Entry? Unsaved items will be cleared."))return;S.lines=[];lines=[];renderLines();show("main");};
  
  document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>show(b.dataset.goto));
@@ -325,7 +326,7 @@ function bind(){
  document.querySelectorAll("[data-method]").forEach(b=>b.onclick=()=>{settlementMethod=b.dataset.method;document.querySelectorAll("[data-method]").forEach(x=>x.classList.toggle("selected",x===b));});
  document.querySelectorAll("[data-quick-cash]").forEach(b=>b.onclick=()=>{$("cashTendered").value=b.dataset.quickCash;$("cashTendered").dispatchEvent(new Event("input"));});
  $("clearTender").onclick=()=>{$("cashTendered").value="";$("cashTendered").dispatchEvent(new Event("input"));};
- $("cancelOrderEntry").onclick=()=>{S.lines=[];lines=[];renderLines();};
+ $("cancelOrderEntry").onclick=()=>{S.lines=[];lines=[];if($("discountAmount"))$("discountAmount").value="0";if($("discountReason"))$("discountReason").value="";renderLines();};
  $("finishReceipt").onclick=()=>{$("receiptModal").classList.remove("open");show("main");};$("closeReceipt").onclick=()=>$("receiptModal").classList.remove("open");$("printReceipt").onclick=()=>{if(lastOrder){$("receiptPrint").innerHTML=buildReceipt(lastOrder,Number(S.systemSettings?.receiptCopies||1));window.print();}};document.querySelectorAll("[data-print-copies]").forEach(b=>b.onclick=()=>{if(lastOrder){$("receiptPrint").innerHTML=buildReceipt(lastOrder,Number(b.dataset.printCopies)||1);window.print();}});
  $("cashOut").onclick=()=>$("confirmModal").classList.add("open");$("cancelClose").onclick=()=>$("confirmModal").classList.remove("open");
  $("confirmClose").onclick=async()=>{try{await api("/api/pos",{action:"close-cashier"});$("confirmModal").classList.remove("open");S.session=null;await logout();}catch(e){alert(e.message);}};
