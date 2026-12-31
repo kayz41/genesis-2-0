@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS order_items(id TEXT PRIMARY KEY,order_id TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,tendered_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL,method TEXT NOT NULL,reference TEXT,received_by_employee_id TEXT REFERENCES employees(id),received_by_name_snapshot TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS refunds(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,method TEXT NOT NULL,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS payouts(id TEXT PRIMARY KEY,amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,paid_to TEXT,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS commission_rules(id TEXT PRIMARY KEY,service_id TEXT NOT NULL REFERENCES services(id),stylist_id TEXT REFERENCES stylists(id),rate_basis_points INTEGER NOT NULL DEFAULT 0 CHECK(rate_basis_points BETWEEN 0 AND 10000),flat_ugx INTEGER NOT NULL DEFAULT 0 CHECK(flat_ugx>=0),active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS commission_ledger(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),order_item_id TEXT REFERENCES order_items(id),stylist_id TEXT NOT NULL REFERENCES stylists(id),amount_ugx INTEGER NOT NULL,entry_type TEXT NOT NULL CHECK(entry_type IN ('accrual','refund_reversal')),status TEXT NOT NULL CHECK(status IN ('pending','earned')),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS inventory_items(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,sku TEXT,quantity REAL NOT NULL DEFAULT 0,unit TEXT NOT NULL DEFAULT 'unit',reorder_level REAL NOT NULL DEFAULT 0,cost_ugx INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS stock_movements(id TEXT PRIMARY KEY,item_id TEXT NOT NULL REFERENCES inventory_items(id),quantity_delta REAL NOT NULL,reason TEXT NOT NULL,actor_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT,phone TEXT,email TEXT,notes TEXT,created_at TEXT NOT NULL);
@@ -140,7 +142,7 @@ function createLocalStore({userDataPath}) {
     return fail(400,"Unsupported staff administration action");
    }
    if(p==="/api/pos"&&method==="GET"){
-    const area=action==="reports"?"reports":action==="audit"?"audit":action==="cashier-summary"?"cashier":action==="services"?"services":action==="stylists"?"stylists":action==="customers"?"customers":action==="inventory"?"inventory":action==="appointments"?"appointments":action==="timecards"?"timecard":"orders";
+    const area=action==="reports"?"reports":action==="audit"?"audit":action==="cashier-summary"?"cashier":action==="services"?"services":action==="stylists"?"stylists":action==="customers"?"customers":action==="inventory"?"inventory":action==="appointments"?"appointments":action==="timecards"?"timecard":action==="commissions"?"reports":"orders";
     if(!perms[area])return fail(403,"You do not have access to this area");
     if(action==="bootstrap"||action==="services"){
      const services=exec("SELECT s.id,s.name,s.price_ugx,s.prompt_for_price,s.prompt_for_quantity,s.category_id,c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.active=1 ORDER BY c.sort_order,c.name,s.name");
@@ -165,11 +167,12 @@ function createLocalStore({userDataPath}) {
     if(action==="inventory")return result(200,{ok:true,items:exec("SELECT * FROM inventory_items WHERE active=1 ORDER BY name"),movements:exec("SELECT m.*,i.name AS item_name FROM stock_movements m JOIN inventory_items i ON i.id=m.item_id ORDER BY m.created_at DESC LIMIT 200")});
     if(action==="appointments")return result(200,{ok:true,appointments:exec("SELECT a.*,c.first_name||' '||COALESCE(c.last_name,'') AS customer_name,s.display_name AS stylist_name,v.name AS service_name FROM appointments a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN stylists s ON s.id=a.stylist_id LEFT JOIN services v ON v.id=a.service_id WHERE a.status<>'cancelled' ORDER BY a.starts_at LIMIT 1000")});
     if(action==="timecards")return result(200,{ok:true,timecards:exec("SELECT * FROM timecards ORDER BY clock_in DESC LIMIT 200")});
+    if(action==="commissions")return result(200,{ok:true,rules:exec("SELECT r.*,s.name AS service_name,t.display_name AS stylist_name FROM commission_rules r JOIN services s ON s.id=r.service_id LEFT JOIN stylists t ON t.id=r.stylist_id WHERE r.active=1 ORDER BY s.name,t.display_name"),ledger:exec("SELECT l.*,t.display_name AS stylist_name,o.order_number FROM commission_ledger l JOIN stylists t ON t.id=l.stylist_id JOIN orders o ON o.id=l.order_id ORDER BY l.created_at DESC LIMIT 500"),totals:exec("SELECT stylist_id,SUM(amount_ugx) AS commission_ugx FROM commission_ledger WHERE status='earned' GROUP BY stylist_id")});
     if(action==="audit")return result(200,{ok:true,events:exec("SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 200").map(e=>({...e,details:JSON.parse(e.details||"{}")}))});
     return fail(400,"Unsupported read action");
    }
    if(p==="/api/pos"&&method==="POST"){
-    const action=body.action,area=["manage-service","manage-category"].includes(action)?"services":action==="manage-stylist"?"stylists":action==="manage-customer"?"customers":["manage-inventory-item","stock-adjust"].includes(action)?"inventory":action==="manage-appointment"?"appointments":action==="timeclock"?"timecard":action==="create-refund"?"void":["open-cashier","close-cashier","create-payout","cash-movement"].includes(action)?"cashier":["update-settings","update-system-settings"].includes(action)?"settings":action==="void-order"?"void":"orders";
+    const action=body.action,area=["manage-service","manage-category"].includes(action)?"services":action==="manage-stylist"?"stylists":action==="manage-customer"?"customers":["manage-inventory-item","stock-adjust"].includes(action)?"inventory":action==="manage-appointment"?"appointments":action==="manage-commission-rule"?"reports":action==="timeclock"?"timecard":action==="create-refund"?"void":["open-cashier","close-cashier","create-payout","cash-movement"].includes(action)?"cashier":["update-settings","update-system-settings"].includes(action)?"settings":action==="void-order"?"void":"orders";
     if(!perms[area])return fail(403,"You do not have access to this area");
     if(action==="open-cashier"){
      if(exec("SELECT id FROM cashier_sessions WHERE status='open'").length)return fail(409,"A cashier session is already open");
@@ -194,7 +197,14 @@ function createLocalStore({userDataPath}) {
      const gratuity=body.gratuity||0;if(!safeInt(gratuity))return fail(400,"Invalid gratuity");
      const oid=id(),ref="GN-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomBytes(2).toString("hex").toUpperCase(),total=subtotal+gratuity;
      run("INSERT INTO orders(id,order_number,ticket_number,status,cashier_employee_id,cashier_name_snapshot,cashier_session_id,subtotal_ugx,gratuity_ugx,total_ugx,balance_ugx,payment_reference,occurred_at,created_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?,?,?)",[oid,ref,ref,actor.id,nameOf(actor),s.id,subtotal,gratuity,total,total,body.paymentReference||null,now(),now()]);
-     for(const l of prepared)run("INSERT INTO order_items VALUES(?,?,?,?,?,?,?,?,?,?)",[id(),oid,l.service.id,l.service.name,l.service.category_name,l.price,l.quantity,l.total,l.stylist?.id||null,l.stylist?.display_name||null]);
+     for(const l of prepared){
+      const lineId=id();
+      run("INSERT INTO order_items VALUES(?,?,?,?,?,?,?,?,?,?)",[lineId,oid,l.service.id,l.service.name,l.service.category_name,l.price,l.quantity,l.total,l.stylist?.id||null,l.stylist?.display_name||null]);
+      if(l.stylist){
+       const rule=exec("SELECT * FROM commission_rules WHERE service_id=? AND active=1 AND (stylist_id=? OR stylist_id IS NULL) ORDER BY CASE WHEN stylist_id IS NULL THEN 1 ELSE 0 END LIMIT 1",[l.service.id,l.stylist.id])[0];
+       if(rule){const commission=Math.floor(l.total*rule.rate_basis_points/10000)+rule.flat_ugx*l.quantity;if(commission>0)run("INSERT INTO commission_ledger VALUES(?,?,?,?,?,'accrual','pending',?)",[id(),oid,lineId,l.stylist.id,commission,now()]);}
+      }
+     }
      audit(actor,"ORDER_CREATED","order",oid,{orderNumber:ref,totalUgx:total});persist();return result(201,{ok:true,order:{id:oid,orderNumber:ref,ticketNumber:ref,status:"pending",subtotalUgx:subtotal,gratuityUgx:gratuity,totalUgx:total,balanceUgx:total}});
     }
     if(action==="add-payment"){
@@ -202,7 +212,9 @@ function createLocalStore({userDataPath}) {
      const o=exec("SELECT * FROM orders WHERE id=?",[orderId])[0];if(!o||o.status==="void"||o.balance_ugx<amount)return fail(409,"Order not found or balance changed");
      const change=method==="Cash"?tendered-amount:0,remaining=o.balance_ugx-amount;
      run("UPDATE orders SET amount_paid_ugx=amount_paid_ugx+?,balance_ugx=?,change_ugx=change_ugx+?,status=?,payment_summary=?,payment_reference=COALESCE(?,payment_reference) WHERE id=?",[amount,remaining,change,remaining===0?"settled":"pending",method,body.reference||null,orderId]);
-     run("INSERT INTO payments VALUES(?,?,?,?,?,?,?,?,?,?)",[id(),orderId,amount,tendered,change,method,body.reference||null,actor.id,nameOf(actor),now()]);audit(actor,"PAYMENT_RECEIVED","order",orderId,{amount,method});persist();return result(201,{ok:true,order:exec("SELECT * FROM orders WHERE id=?",[orderId])[0]});
+     run("INSERT INTO payments VALUES(?,?,?,?,?,?,?,?,?,?)",[id(),orderId,amount,tendered,change,method,body.reference||null,actor.id,nameOf(actor),now()]);
+     if(remaining===0)run("UPDATE commission_ledger SET status='earned' WHERE order_id=? AND status='pending'",[orderId]);
+     audit(actor,"PAYMENT_RECEIVED","order",orderId,{amount,method});persist();return result(201,{ok:true,order:exec("SELECT * FROM orders WHERE id=?",[orderId])[0]});
     }
     if(action==="void-order"){
      const o=exec("SELECT * FROM orders WHERE id=?",[body.orderId])[0];if(!o||o.amount_paid_ugx>0||o.status==="void")return fail(409,"Paid orders require a recorded refund; this order cannot be voided");
@@ -238,6 +250,11 @@ function createLocalStore({userDataPath}) {
      const refunded=exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM refunds WHERE order_id=?",[order.id])[0].amount;
      if(amount>paid-refunded)return fail(409,"Refund exceeds the amount collected less previous refunds");
      const rid=id();run("INSERT INTO refunds VALUES(?,?,?,?,?,?,?)",[rid,order.id,amount,reason,method,actor.id,now()]);
+     const totalCommission=exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM commission_ledger WHERE order_id=? AND entry_type='accrual'",[order.id])[0].amount;
+     const previousReversal=exec("SELECT COALESCE(SUM(-amount_ugx),0) AS amount FROM commission_ledger WHERE order_id=? AND entry_type='refund_reversal'",[order.id])[0].amount;
+     const targetReversal=Math.floor(totalCommission*(refunded+amount)/Math.max(1,order.total_ugx));
+     let remainingReversal=Math.max(0,targetReversal-previousReversal);
+     if(remainingReversal>0){const accruals=exec("SELECT stylist_id,amount_ugx FROM commission_ledger WHERE order_id=? AND entry_type='accrual' ORDER BY id",[order.id]);for(const a of accruals){if(remainingReversal<=0)break;const part=Math.min(remainingReversal,a.amount_ugx);run("INSERT INTO commission_ledger VALUES(?,?,?,?,?,'refund_reversal','earned',?)",[id(),order.id,null,a.stylist_id,-part,now()]);remainingReversal-=part;}}
      audit(actor,"REFUND_RECORDED","order",order.id,{refundId:rid,amountUgx:amount,method,reason});persist();return result(201,{ok:true,refundId:rid,remainingRefundableUgx:paid-refunded-amount});
     }
     if(action==="create-payout"){
@@ -283,6 +300,15 @@ function createLocalStore({userDataPath}) {
      if(body.id)run("UPDATE appointments SET customer_id=?,stylist_id=?,service_id=?,starts_at=?,ends_at=?,status=?,notes=? WHERE id=?",[body.customerId||null,body.stylistId||null,body.serviceId||null,starts.toISOString(),ends.toISOString(),status,body.notes||null,aid]);
      else run("INSERT INTO appointments VALUES(?,?,?,?,?,?,?,?,?)",[aid,body.customerId||null,body.stylistId||null,body.serviceId||null,starts.toISOString(),ends.toISOString(),status,body.notes||null,now()]);
      audit(actor,body.id?"APPOINTMENT_UPDATED":"APPOINTMENT_CREATED","appointment",aid);persist();return result(200,{ok:true,appointment:exec("SELECT * FROM appointments WHERE id=?",[aid])[0]});
+    }
+    if(action==="manage-commission-rule"){
+     const service=exec("SELECT id FROM services WHERE id=? AND active=1",[body.serviceId])[0],stylist=body.stylistId?exec("SELECT id FROM stylists WHERE id=? AND active=1",[body.stylistId])[0]:null;
+     const rate=Number(body.ratePercent||0),flat=Number(body.flatUgx||0);
+     if(!service||body.stylistId&&!stylist||!Number.isFinite(rate)||rate<0||rate>100||!safeInt(flat))return fail(400,"Enter a valid service, stylist, percentage and flat commission");
+     const ruleId=body.id||id(),basis=Math.round(rate*100);
+     if(body.id)run("UPDATE commission_rules SET service_id=?,stylist_id=?,rate_basis_points=?,flat_ugx=?,active=? WHERE id=?",[service.id,stylist?.id||null,basis,flat,body.active===false?0:1,ruleId]);
+     else run("INSERT INTO commission_rules VALUES(?,?,?,?,?,1)",[ruleId,service.id,stylist?.id||null,basis,flat]);
+     audit(actor,"COMMISSION_RULE_SAVED","commission_rule",ruleId,{serviceId:service.id,stylistId:stylist?.id||null,ratePercent:rate,flatUgx:flat});persist();return result(200,{ok:true,rule:exec("SELECT * FROM commission_rules WHERE id=?",[ruleId])[0]});
     }
     if(action==="timeclock"){
      const open=exec("SELECT * FROM timecards WHERE employee_id=? AND clock_out IS NULL",[actor.id])[0];
