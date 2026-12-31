@@ -101,7 +101,7 @@ function createLocalStore({userDataPath}) {
    if(p==="/api/access"&&method==="GET")return result(200,{ok:true,permissions:perms,areas:AREAS,employee:{id:actor.id,firstName:actor.first_name,lastName:actor.last_name,role:actor.role,isOwner:!!actor.is_owner}});
    if(p==="/api/owner"&&method==="GET"){
     if(!admin)return fail(403,"Administrator access required");
-    return result(200,{ok:true,areas:AREAS,employees:exec("SELECT id,first_name,last_name,role,active,is_owner,(pin_hash IS NOT NULL) AS has_pin,permissions,created_at FROM employees ORDER BY is_owner DESC,created_at")});
+    return result(200,{ok:true,areas:AREAS,employees:exec("SELECT id,first_name,last_name,role,active,is_owner,(pin_hash IS NOT NULL) AS has_pin,permissions,created_at FROM employees ORDER BY is_owner DESC,created_at").map(e=>({...e,permissions:JSON.parse(e.permissions||"{}"),active:!!e.active,is_owner:!!e.is_owner,has_pin:!!e.has_pin}))});
    }
    if(p==="/api/owner"&&method==="POST"){
     if(!admin)return fail(403,"Administrator access required");
@@ -158,7 +158,7 @@ function createLocalStore({userDataPath}) {
      const paymentMethods=exec("SELECT method,SUM(amount_ugx) AS amount_ugx FROM payments WHERE substr(created_at,1,10)=? GROUP BY method",[today]);
      return result(200,{ok:true,today:sums,paymentMethods});
     }
-    if(action==="audit")return result(200,{ok:true,events:exec("SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 200")});
+    if(action==="audit")return result(200,{ok:true,events:exec("SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 200").map(e=>({...e,details:JSON.parse(e.details||"{}")}))});
     return fail(400,"Unsupported read action");
    }
    if(p==="/api/pos"&&method==="POST"){
