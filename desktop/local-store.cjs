@@ -354,6 +354,9 @@ function createLocalStore({userDataPath}) {
   SQLCtor=SQL;
   db=fs.existsSync(databasePath)?new SQL.Database(fs.readFileSync(databasePath)):new SQL.Database();
   db.run(schema);
+  const hasColumn=(table,column)=>exec("PRAGMA table_info("+table+")").some(row=>row.name===column);
+  if(!hasColumn("employees","must_change_pin"))run("ALTER TABLE employees ADD COLUMN must_change_pin INTEGER NOT NULL DEFAULT 0");
+  if(!hasColumn("payouts","session_id"))run("ALTER TABLE payouts ADD COLUMN session_id TEXT REFERENCES cashier_sessions(id)");
   if(!exec("SELECT id FROM employees LIMIT 1").length){
    const eid=id();run("INSERT INTO employees(id,first_name,last_name,role,is_owner,must_change_pin,pin_hash,active,permissions,created_at) VALUES(?,?,?,'admin',1,1,?,1,'{}',?)",[eid,"Salon","Administrator",hashPin("1"),now()]);
    audit(null,"DEFAULT_OWNER_CREATED","employee",eid,{temporaryPin:true});
