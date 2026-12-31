@@ -20,8 +20,8 @@
     "electron-builder": "^26.0.12"
   },
   "build": {
-    "appId": "com.projectgenesis.desktop",
-    "productName": "Project Genesis",
+    "appId": "com.salondestyles.desktop",
+    "productName": "Salon De Styles",
     "directories": {
       "output": "release"
     },
