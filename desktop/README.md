@@ -74,3 +74,8 @@ The Windows installer is written to `release\`. Keep the previous installer unti
 ## Approved interface and Windows installer icon
 
 The desktop reception interface uses the approved soft salon-plum palette while retaining the existing ZeusPOS-inspired menu geometry and workflow placement. The Windows icon asset includes a 256px image so electron-builder can package it. The current icon is a plum Salon De Styles monogram; replace it with the salon's supplied final logo artwork if a different master logo is required.
+
+
+## Continuous Windows release validation
+
+Every push to `desktop/salon-de-styles-firebird-migration` is configured to run the Windows desktop validation workflow automatically. The workflow installs dependencies, runs the automated test suite and syntax checks, builds the x64 NSIS installer, and uploads the installer as a GitHub Actions artifact. A release is not considered accepted until that Windows workflow succeeds and the resulting installer has been tested on a Windows workstation.
