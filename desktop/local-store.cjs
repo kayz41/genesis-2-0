@@ -364,12 +364,12 @@ function createLocalStore({userDataPath}) {
      if(!order||order.status!=="pending"||order.amount_paid_ugx>0||itemIds.length<1)return fail(409,"Only unpaid pending orders can be split");
      const lines=exec("SELECT * FROM order_items WHERE order_id=?",[order.id]),selected=lines.filter(x=>itemIds.includes(x.id)),remaining=lines.filter(x=>!itemIds.includes(x.id));
      if(selected.length!==itemIds.length||!remaining.length)return fail(400,"Choose valid items and leave at least one item on the original order");
-     const selectedSubtotal=selected.reduce((n,x)=>n+x.line_total_ugx,0),remainingSubtotal=remaining.reduce((n,x)=>n+x.line_total_ugx,0);
+     const selectedSubtotal=selected.reduce((n,x)=>n+x.line_total_ugx,0),remainingSubtotal=remaining.reduce((n,x)=>n+x.line_total_ugx,0),selectedDiscount=order.subtotal_ugx?Math.floor((order.discount_ugx||0)*selectedSubtotal/order.subtotal_ugx):0,remainingDiscount=(order.discount_ugx||0)-selectedDiscount;
      const newId=id(),newRef="GN-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomBytes(2).toString("hex").toUpperCase();
      db.run("BEGIN IMMEDIATE");try{
-      run("INSERT INTO orders(id,order_number,ticket_number,status,cashier_employee_id,cashier_name_snapshot,cashier_session_id,customer_id,split_from_order_id,subtotal_ugx,gratuity_ugx,total_ugx,balance_ugx,occurred_at,created_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?,?,?,?)",[newId,newRef,newRef,order.cashier_employee_id,order.cashier_name_snapshot,order.cashier_session_id,order.customer_id,order.id,selectedSubtotal,0,selectedSubtotal,selectedSubtotal,now(),now()]);
+      run("INSERT INTO orders(id,order_number,ticket_number,status,cashier_employee_id,cashier_name_snapshot,cashier_session_id,customer_id,split_from_order_id,subtotal_ugx,discount_ugx,discount_reason,discounted_by_employee_id,gratuity_ugx,total_ugx,balance_ugx,occurred_at,created_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?,?,?,?,?,?,?)",[newId,newRef,newRef,order.cashier_employee_id,order.cashier_name_snapshot,order.cashier_session_id,order.customer_id,order.id,selectedSubtotal,selectedDiscount,order.discount_reason,order.discounted_by_employee_id,0,selectedSubtotal-selectedDiscount,selectedSubtotal-selectedDiscount,now(),now()]);
       for(const line of selected){run("UPDATE order_items SET order_id=? WHERE id=?",[newId,line.id]);run("UPDATE commission_ledger SET order_id=? WHERE order_item_id=? AND status='pending'",[newId,line.id]);}
-      run("UPDATE orders SET subtotal_ugx=?,total_ugx=?,balance_ugx=? WHERE id=?",[remainingSubtotal,remainingSubtotal+order.gratuity_ugx,remainingSubtotal+order.gratuity_ugx,order.id]);
+      run("UPDATE orders SET subtotal_ugx=?,discount_ugx=?,total_ugx=?,balance_ugx=? WHERE id=?",[remainingSubtotal,remainingDiscount,remainingSubtotal-remainingDiscount+order.gratuity_ugx,remainingSubtotal-remainingDiscount+order.gratuity_ugx,order.id]);
       audit(actor,"ORDER_SPLIT","order",order.id,{newOrderId:newId,itemIds});audit(actor,"ORDER_CREATED_FROM_SPLIT","order",newId,{sourceOrderId:order.id});
       db.run("COMMIT");persist();return result(200,{ok:true,order:exec("SELECT * FROM orders WHERE id=?",[newId])[0]});
      }catch(error){db.run("ROLLBACK");throw error;}
@@ -383,10 +383,10 @@ function createLocalStore({userDataPath}) {
      if(selected.length!==orderIds.length||selected.some(o=>o.status!=="pending"||o.amount_paid_ugx>0))return fail(409,"Only unpaid pending orders can be combined");
      const base=selected[0];
      if(selected.some(o=>o.cashier_session_id!==base.cashier_session_id||o.cashier_employee_id!==base.cashier_employee_id||o.customer_id!==base.customer_id))return fail(409,"Orders must belong to the same cashier session and customer");
-     const targetId=base.id,otherIds=selected.slice(1).map(o=>o.id),subtotal=selected.reduce((n,o)=>n+o.subtotal_ugx,0),gratuity=selected.reduce((n,o)=>n+o.gratuity_ugx,0),total=subtotal+gratuity;
+     const targetId=base.id,otherIds=selected.slice(1).map(o=>o.id),subtotal=selected.reduce((n,o)=>n+o.subtotal_ugx,0),discount=selected.reduce((n,o)=>n+(o.discount_ugx||0),0),gratuity=selected.reduce((n,o)=>n+o.gratuity_ugx,0),total=subtotal-discount+gratuity;
      db.run("BEGIN IMMEDIATE");try{
       for(const otherId of otherIds){const lines=exec("SELECT id FROM order_items WHERE order_id=?",[otherId]);for(const line of lines){run("UPDATE order_items SET order_id=? WHERE id=?",[targetId,line.id]);run("UPDATE commission_ledger SET order_id=? WHERE order_item_id=? AND status='pending'",[targetId,line.id]);}run("UPDATE orders SET status='combined',combined_into_order_id=?,balance_ugx=0 WHERE id=?",[targetId,otherId]);}
-      run("UPDATE orders SET subtotal_ugx=?,gratuity_ugx=?,total_ugx=?,balance_ugx=? WHERE id=?",[subtotal,gratuity,total,total,targetId]);
+      run("UPDATE orders SET subtotal_ugx=?,discount_ugx=?,discount_reason=?,discounted_by_employee_id=?,gratuity_ugx=?,total_ugx=?,balance_ugx=? WHERE id=?",[subtotal,discount,discount?"Combined order discounts":null,discount?base.discounted_by_employee_id:null,gratuity,total,total,targetId]);
       audit(actor,"ORDERS_COMBINED","order",targetId,{combinedOrderIds:orderIds});
       db.run("COMMIT");persist();return result(200,{ok:true,order:exec("SELECT * FROM orders WHERE id=?",[targetId])[0]});
      }catch(error){db.run("ROLLBACK");throw error;}
@@ -432,7 +432,7 @@ function createLocalStore({userDataPath}) {
      const rid=id();run("INSERT INTO refunds VALUES(?,?,?,?,?,?,?)",[rid,order.id,amount,reason,method,actor.id,now()]);
      const totalCommission=exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM commission_ledger WHERE order_id=? AND entry_type='accrual'",[order.id])[0].amount;
      const previousReversal=exec("SELECT COALESCE(SUM(-amount_ugx),0) AS amount FROM commission_ledger WHERE order_id=? AND entry_type='refund_reversal'",[order.id])[0].amount;
-     const targetReversal=Math.floor(totalCommission*(refunded+amount)/Math.max(1,order.subtotal_ugx));
+     const targetReversal=Math.floor(totalCommission*(refunded+amount)/Math.max(1,order.subtotal_ugx-(order.discount_ugx||0)));
      let remainingReversal=Math.max(0,targetReversal-previousReversal);
      if(remainingReversal>0){const accruals=exec("SELECT stylist_id,amount_ugx FROM commission_ledger WHERE order_id=? AND entry_type='accrual' ORDER BY id",[order.id]);for(const a of accruals){if(remainingReversal<=0)break;const part=Math.min(remainingReversal,a.amount_ugx);run("INSERT INTO commission_ledger VALUES(?,?,?,?,?,'refund_reversal','earned',?)",[id(),order.id,null,a.stylist_id,-part,now()]);remainingReversal-=part;}}
      audit(actor,"REFUND_RECORDED","order",order.id,{refundId:rid,amountUgx:amount,method,reason});db.run("COMMIT");persist();return result(201,{ok:true,refundId:rid,remainingRefundableUgx:paid-refunded-amount});
