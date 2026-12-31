@@ -7,7 +7,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1",
+    "test": "node --test",
     "desktop": "electron desktop/main.cjs",
     "desktop:dist:win": "electron-builder --win nsis --x64 --publish never",
     "desktop:dir": "electron-builder --dir"
