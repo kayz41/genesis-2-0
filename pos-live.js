@@ -24,12 +24,61 @@ function showPlaceholder(title,description){
  view("panel-placeholder");
  const back=$("placeholderBack");if(back)back.onclick=()=>{view("main");main();};
 }
+async function showLocalPanel(id){
+ const host=$("placeholderMessage");
+ const titles={cashdrawer:"Cash drawer movements",refund:"Refund a payment",payout:"Record a payout",customers:"Customer records",timecard:"Employee time clock",inventory:"Inventory control",appointments:"Appointments"};
+ text("placeholderTitle",titles[id]||"Salon workspace");
+ text("placeholderDescription","Saved locally on this computer. No internet connection is required.");
+ view("panel-placeholder");
+ const button='<button class="btn gold" id="localPanelSave">SAVE</button>';
+ if(id==="customers"){
+  const b=await api("/api/pos?action=customers");
+  host.innerHTML='<div class="grid two"><div class="field"><label>First name</label><input id="custFirst"></div><div class="field"><label>Last name</label><input id="custLast"></div><div class="field"><label>Phone</label><input id="custPhone"></div><div class="field"><label>Email</label><input id="custEmail"></div><div class="field"><label>Notes</label><input id="custNotes"></div></div>'+button+'<h3>Saved customers</h3><div class="tablewrap">'+(b.customers||[]).map(x=>'<div class="sumrow"><span><b>'+esc(x.first_name+' '+(x.last_name||''))+'</b><small> '+esc(x.phone||'')+'</small></span><span>'+esc(x.email||'')+'</span></div>').join('')+'</div>';
+  $("localPanelSave").onclick=async()=>{try{await api("/api/pos",{action:"manage-customer",firstName:$("custFirst").value,lastName:$("custLast").value,phone:$("custPhone").value,email:$("custEmail").value,notes:$("custNotes").value});await showLocalPanel(id);}catch(e){alert(e.message);}};
+  return;
+ }
+ if(id==="cashdrawer"){
+  if(!S.session){host.innerHTML='<p>Open a cashier session before recording drawer movements.</p>';return;}
+  host.innerHTML='<div class="grid two"><div class="field"><label>Movement</label><select id="cashMoveType"><option value="opening_float">Opening float</option><option value="cash_in">Cash in</option><option value="cash_out">Cash out</option><option value="closing_count">Closing count</option></select></div><div class="field"><label>Amount (UGX)</label><input id="cashMoveAmount" type="number" min="0"></div><div class="field"><label>Reason / note</label><input id="cashMoveReason" maxlength="160"></div></div>'+button+'<p class="muted">Physical cash-drawer kick is not connected; this records the cash movement in the local audit ledger.</p>';
+  $("localPanelSave").onclick=async()=>{try{await api("/api/pos",{action:"cash-movement",movementType:$("cashMoveType").value,amount:Number($("cashMoveAmount").value),reason:$("cashMoveReason").value});alert("Cash movement recorded.");$("cashMoveAmount").value="";$("cashMoveReason").value="";}catch(e){alert(e.message);}};
+  return;
+ }
+ if(id==="refund"){
+  await ordersLoad();const paid=S.orders.filter(o=>o.status==="SETTLED");
+  host.innerHTML='<div class="field"><label>Paid order</label><select id="refundOrder">'+paid.map(o=>'<option value="'+esc(o.dbId)+'">'+esc(o.id)+' · '+cash(o.total)+'</option>').join('')+'</select></div><div class="grid two"><div class="field"><label>Refund amount (UGX)</label><input id="refundAmount" type="number" min="1"></div><div class="field"><label>Refund method</label><select id="refundMethod"><option>Cash</option><option>MTN Mobile Money</option><option>Airtel Money</option><option>Card</option><option>Cheque</option><option>Gift Card</option></select></div></div><div class="field"><label>Reason (required)</label><input id="refundReason" maxlength="160"></div>'+button+'<p class="muted">Refunds are separately recorded and cannot exceed the collected amount after previous refunds.</p>';
+  $("localPanelSave").onclick=async()=>{try{await api("/api/pos",{action:"create-refund",orderId:$("refundOrder").value,amount:Number($("refundAmount").value),method:$("refundMethod").value,reason:$("refundReason").value});alert("Refund recorded.");await showLocalPanel(id);}catch(e){alert(e.message);}};
+  return;
+ }
+ if(id==="payout"){
+  host.innerHTML='<div class="grid two"><div class="field"><label>Amount (UGX)</label><input id="payoutAmount" type="number" min="1"></div><div class="field"><label>Paid to</label><input id="payoutTo"></div></div><div class="field"><label>Reason / description</label><input id="payoutReason" maxlength="160"></div>'+button;
+  $("localPanelSave").onclick=async()=>{try{await api("/api/pos",{action:"create-payout",amount:Number($("payoutAmount").value),paidTo:$("payoutTo").value,reason:$("payoutReason").value});alert("Payout recorded.");$("payoutAmount").value="";$("payoutTo").value="";$("payoutReason").value="";}catch(e){alert(e.message);}};
+  return;
+ }
+ if(id==="timecard"){
+  const b=await api("/api/pos?action=timecards"),open=(b.timecards||[]).find(x=>x.employee_id===S.employee.id&&!x.clock_out);
+  host.innerHTML='<p>'+ (open?'You are currently clocked in since '+new Date(open.clock_in).toLocaleString():'You are currently clocked out.')+'</p><button class="btn gold" id="timeClockAction">'+(open?'CLOCK OUT':'CLOCK IN')+'</button><h3>Recent time records</h3>'+ (b.timecards||[]).filter(x=>x.employee_id===S.employee.id).slice(0,20).map(x=>'<div class="sumrow"><span>'+new Date(x.clock_in).toLocaleString()+'</span><span>'+(x.clock_out?new Date(x.clock_out).toLocaleString():'OPEN')+'</span></div>').join('');
+  $("timeClockAction").onclick=async()=>{try{await api("/api/pos",{action:"timeclock",actionType:open?"clock-out":"clock-in"});await showLocalPanel(id);}catch(e){alert(e.message);}};
+  return;
+ }
+ if(id==="inventory"){
+  const b=await api("/api/pos?action=inventory");
+  host.innerHTML='<div class="grid two"><div class="field"><label>Item name</label><input id="stockName"></div><div class="field"><label>SKU</label><input id="stockSku"></div><div class="field"><label>Unit</label><input id="stockUnit" value="unit"></div><div class="field"><label>Reorder level</label><input id="stockReorder" type="number" min="0" value="0"></div><div class="field"><label>Unit cost (UGX)</label><input id="stockCost" type="number" min="0" value="0"></div></div><button class="btn gold" id="stockCreate">ADD ITEM</button><h3>Stock on hand</h3>'+(b.items||[]).map(x=>'<div class="sumrow"><span><b>'+esc(x.name)+'</b><small> '+esc(x.sku||'')+'</small></span><span>'+esc(x.quantity)+' '+esc(x.unit)+' · reorder at '+esc(x.reorder_level)+'</span><button class="btn" data-stock="'+esc(x.id)+'">ADJUST</button></div>').join('');
+  $("stockCreate").onclick=async()=>{try{await api("/api/pos",{action:"manage-inventory-item",name:$("stockName").value,sku:$("stockSku").value,unit:$("stockUnit").value,reorderLevel:Number($("stockReorder").value),costUgx:Number($("stockCost").value)});await showLocalPanel(id);}catch(e){alert(e.message);}};
+  host.querySelectorAll("[data-stock]").forEach(x=>x.onclick=async()=>{const delta=Number(prompt("Enter stock change. Use a negative number for stock out."));if(!Number.isFinite(delta)||delta===0)return;const reason=prompt("Reason for stock adjustment");if(reason===null)return;try{await api("/api/pos",{action:"stock-adjust",itemId:x.dataset.stock,quantityDelta:delta,reason});await showLocalPanel(id);}catch(e){alert(e.message);}});
+  return;
+ }
+ if(id==="appointments"){
+  await bootstrap();const b=await api("/api/pos?action=appointments"),customers=(await api("/api/pos?action=customers")).customers||[];
+  host.innerHTML='<div class="grid two"><div class="field"><label>Customer</label><select id="apptCustomer"><option value="">Walk-in / not assigned</option>'+customers.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.first_name+' '+(x.last_name||''))+'</option>').join('')+'</select></div><div class="field"><label>Stylist</label><select id="apptStylist"><option value="">Unassigned</option>'+S.stylists.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.display_name)+'</option>').join('')+'</select></div><div class="field"><label>Service</label><select id="apptService"><option value="">Not selected</option>'+S.services.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('')+'</select></div><div class="field"><label>Start</label><input id="apptStart" type="datetime-local"></div><div class="field"><label>End</label><input id="apptEnd" type="datetime-local"></div><div class="field"><label>Notes</label><input id="apptNotes"></div></div><button class="btn gold" id="apptCreate">BOOK APPOINTMENT</button><h3>Upcoming appointments</h3>'+(b.appointments||[]).map(x=>'<div class="sumrow"><span><b>'+esc(x.customer_name||'Walk-in')+'</b><small> '+esc(x.service_name||'Service')+' · '+esc(x.stylist_name||'Unassigned')+'</small></span><span>'+new Date(x.starts_at).toLocaleString()+' · '+esc(x.status)+'</span></div>').join('');
+  $("apptCreate").onclick=async()=>{try{await api("/api/pos",{action:"manage-appointment",customerId:$("apptCustomer").value,stylistId:$("apptStylist").value,serviceId:$("apptService").value,startsAt:$("apptStart").value,endsAt:$("apptEnd").value,notes:$("apptNotes").value});alert("Appointment booked.");await showLocalPanel(id);}catch(e){alert(e.message);}};
+ }
+}
 async function show(id){
  if(id==="login"){view("login");return;}
  if(id==="main"){view("main");main();updateMenuLocks();return;}
  if(id==="panel-placeholder"){view(id);return;}
  if(!S.employee){view("main");openPanelPin(id);return;}
- const area={order:"orders",recall:"orders",settlement:"orders",reports:"reports",cashout:"cashier",backoffice:"backoffice",exit:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"orders",timecard:"cashier",cashierin:"cashier"}[id];
+ const area={order:"orders",recall:"orders",settlement:"orders",reports:"reports",cashout:"cashier",backoffice:"backoffice",exit:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"customers",timecard:"timecard",inventory:"inventory",appointments:"appointments",cashierin:"cashier"}[id];
  if(area&&!can(area)){alert("Your account does not have access to "+id.toUpperCase()+".");return;}
  try{
   if(["order","recall","settlement","reports","cashout","backoffice"].includes(id))await bootstrap();
@@ -39,9 +88,12 @@ async function show(id){
    sessionOpen=true;openedAt=new Date(S.session.started_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});openedDate=new Date(S.session.started_at).toLocaleDateString();
   }
   if(["recall","settlement","reports","cashout"].includes(id))await ordersLoad();
-  if(["cashdrawer","refund","payout","giftcard","customers","timecard","exit"].includes(id)){
-   const labels={cashdrawer:"Open Cash Drawer",refund:"Refund",payout:"Pay Out",giftcard:"Gift Cards",customers:"Customers",timecard:"Time Card",exit:"Exit"};
-   const descriptions={cashdrawer:"Cash drawer control is not connected to a physical drawer device yet.",refund:"Refund workflow is not yet available in this build.",payout:"Pay Out workflow is not yet available in this build.",giftcard:"Gift card management screen is not yet available in this build.",customers:"Customer management screen is not yet available in this build.",timecard:"Time card management screen is not yet available in this build.",exit:"Genesis runs in your browser. Close this browser tab to exit the application."};
+  if(["cashdrawer","refund","payout","customers","timecard","inventory","appointments"].includes(id)){
+   await showLocalPanel(id);updateMenuLocks();return;
+  }
+  if(["giftcard","exit"].includes(id)){
+   const labels={giftcard:"Gift Cards",exit:"Exit"};
+   const descriptions={giftcard:"Gift card issuance and redemption are not implemented in this release.",exit:"Use the window close control to exit Salon De Styles."};
    showPlaceholder(labels[id],descriptions[id]);updateMenuLocks();return;
   }
   view(id);
