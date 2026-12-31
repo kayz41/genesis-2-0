@@ -172,6 +172,64 @@ function createLocalStore({userDataPath}) {
     }
     return fail(400,"Unsupported staff administration action");
    }
+   if(p==="/api/owner-dashboard"&&method==="GET"){
+    if(!admin)return fail(403,"Owner dashboard access required");
+    const timezone="Africa/Kampala",currency="UGX",DAY=86400000;
+    const parts=date=>Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:timezone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date).map(x=>[x.type,x.value]));
+    const midnight=(year,month,day)=>{
+     const target=Date.UTC(year,month-1,day);
+     const p=Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:timezone,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).formatToParts(new Date(target)).map(x=>[x.type,x.value]));
+     const localUtc=Date.UTC(Number(p.year),Number(p.month)-1,Number(p.day),Number(p.hour),Number(p.minute),Number(p.second));
+     return new Date(target-(localUtc-target));
+    };
+    const nowDate=new Date(),todayParts=parts(nowDate),today=midnight(Number(todayParts.year),Number(todayParts.month),Number(todayParts.day));
+    const tomorrow=new Date(today.getTime()+DAY),period=String(u.searchParams.get("period")||"week");
+    let start,end,previousStart,previousEnd,type=period;
+    if(period==="today"){start=today;end=tomorrow;previousStart=new Date(today.getTime()-DAY);previousEnd=today;}
+    else if(period==="month"){
+     start=midnight(Number(todayParts.year),Number(todayParts.month),1);
+     previousStart=midnight(Number(todayParts.year),Number(todayParts.month)-1,1);
+     end=tomorrow;previousEnd=new Date(previousStart.getTime()+end.getTime()-start.getTime());
+    }else if(period==="custom"){
+     const parse=value=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(String(value||"")))return null;const d=new Date(value+"T00:00:00.000Z");return Number.isNaN(d.getTime())?null:d;};
+     const a=parse(u.searchParams.get("start")),b=parse(u.searchParams.get("end"));
+     if(!a||!b||b<a)return fail(400,"Choose a valid custom date range");
+     start=midnight(a.getUTCFullYear(),a.getUTCMonth()+1,a.getUTCDate());
+     end=new Date(midnight(b.getUTCFullYear(),b.getUTCMonth()+1,b.getUTCDate()).getTime()+DAY);
+     const length=end.getTime()-start.getTime();previousStart=new Date(start.getTime()-length);previousEnd=start;
+    }else{
+     type="week";start=new Date(today.getTime()-6*DAY);end=tomorrow;
+     previousStart=new Date(start.getTime()-7*DAY);previousEnd=start;
+    }
+    const from=start.toISOString(),to=end.toISOString(),prevFrom=previousStart.toISOString(),prevTo=previousEnd.toISOString();
+    const settledWhere="status='settled' AND amount_paid_ugx>=total_ugx";
+    const summary=exec("SELECT COALESCE(SUM(total_ugx),0) AS grossSales,COUNT(*) AS orderCount,CASE WHEN COUNT(*)=0 THEN 0 ELSE CAST(ROUND(AVG(total_ugx)) AS INTEGER) END AS averageOrderValue FROM orders WHERE "+settledWhere+" AND occurred_at>=? AND occurred_at<?",[from,to])[0];
+    const previous=exec("SELECT COALESCE(SUM(total_ugx),0) AS grossSales,COUNT(*) AS orderCount FROM orders WHERE "+settledWhere+" AND occurred_at>=? AND occurred_at<?",[prevFrom,prevTo])[0];
+    const currentGross=Number(summary.grossSales||0),previousGross=Number(previous.grossSales||0);
+    const changePercent=previousGross>0?(currentGross-previousGross)/previousGross*100:null;
+    const sales=exec("SELECT CASE WHEN ?='today' THEN strftime('%Y-%m-%d %H:00',occurred_at,'+3 hours') ELSE strftime('%Y-%m-%d',occurred_at,'+3 hours') END AS day,COALESCE(SUM(total_ugx),0) AS revenue,COUNT(*) AS orders FROM orders WHERE "+settledWhere+" AND occurred_at>=? AND occurred_at<? GROUP BY day ORDER BY day",[type,from,to]);
+    const services=exec("SELECT i.service_name_snapshot AS name,COALESCE(SUM(i.line_total_ugx),0) AS sales,COUNT(DISTINCT o.id) AS orders FROM order_items i JOIN orders o ON o.id=i.order_id WHERE o.status='settled' AND o.amount_paid_ugx>=o.total_ugx AND o.occurred_at>=? AND o.occurred_at<? GROUP BY i.service_name_snapshot ORDER BY sales DESC",[from,to]);
+    const staffRows=exec("SELECT COALESCE(i.stylist_name_snapshot,'Unassigned') AS name,COALESCE(SUM(i.line_total_ugx),0) AS sales,COUNT(DISTINCT o.id) AS orders,COALESCE(SUM(i.quantity),0) AS services FROM order_items i JOIN orders o ON o.id=i.order_id WHERE o.status='settled' AND o.amount_paid_ugx>=o.total_ugx AND o.occurred_at>=? AND o.occurred_at<? GROUP BY i.stylist_id,i.stylist_name_snapshot ORDER BY sales DESC",[from,to]);
+    const payments=exec("SELECT p.method,COALESCE(SUM(p.amount_ugx),0) AS amount FROM payments p JOIN orders o ON o.id=p.order_id WHERE o.status='settled' AND o.amount_paid_ugx>=o.total_ugx AND p.created_at>=? AND p.created_at<? GROUP BY p.method ORDER BY amount DESC",[from,to]);
+    const cashierSession=exec("SELECT id,employee_name_snapshot AS name,started_at,status FROM cashier_sessions WHERE status='open' ORDER BY started_at DESC LIMIT 1")[0]||null;
+    const lastOrder=exec("SELECT occurred_at FROM orders ORDER BY occurred_at DESC LIMIT 1")[0]?.occurred_at||null;
+    const todayStart=today.toISOString();
+    const voidToday=Number(exec("SELECT COUNT(*) AS total FROM orders WHERE status='void' AND occurred_at>=?",[todayStart])[0]?.total||0);
+    const activity=exec("SELECT id,actor_name_snapshot AS actor,action,entity_type,entity_id,details,created_at FROM audit_events WHERE created_at>=? AND created_at<? ORDER BY created_at DESC LIMIT 100",[from,to]);
+    const alerts=exec("SELECT id,actor_name_snapshot AS actor,action,entity_type,entity_id,details,created_at FROM audit_events WHERE created_at>=? AND created_at<? AND (action LIKE '%VOID%' OR action LIKE '%REFUND%' OR action LIKE '%DISCOUNT%' OR action LIKE '%CASH_DRAWER%' OR action LIKE '%DRAWER%') ORDER BY created_at DESC LIMIT 30",[from,to]);
+    const recentOrders=exec("SELECT o.order_number,o.occurred_at,o.cashier_name_snapshot AS staff,o.payment_summary,o.total_ugx,o.amount_paid_ugx,o.status,COALESCE((SELECT group_concat(service_name_snapshot,', ') FROM (SELECT DISTINCT service_name_snapshot FROM order_items WHERE order_id=o.id)), '') AS services FROM orders o WHERE o.occurred_at>=? AND o.occurred_at<? ORDER BY o.occurred_at DESC LIMIT 100",[from,to]);
+    const operations={database:"connected",lastOrderAt:lastOrder,cashierSession,printer:"Windows print dialog",lastBackup:"Not recorded",failedOrVoidedToday:voidToday};
+    const dashboard={ok:true,generatedAt:now(),period:{type,start:from,end:to},timezone,currency,
+     summary:{grossSales:currentGross,orderCount:Number(summary.orderCount||0),averageOrderValue:Number(summary.averageOrderValue||0),previousGrossSales:previousGross,previousOrderCount:Number(previous.orderCount||0),changePercent,cashierSession},
+     sales,services,staff:staffRows,payments,activity,alerts,recentOrders,operations,exportOrders:null};
+    if(u.searchParams.get("export")==="csv"){
+     const rows=exec("SELECT order_number,occurred_at,cashier_name_snapshot,payment_summary,total_ugx,amount_paid_ugx,status FROM orders WHERE occurred_at>=? AND occurred_at<? ORDER BY occurred_at DESC",[from,to]);
+     const cell=value=>'"'+String(value??"").replace(/"/g,'""')+'"';
+     const lines=[["Order number","Timestamp","Cashier","Payment","Total ("+currency+")","Paid ("+currency+")","Status"].map(cell).join(","),...rows.map(x=>[x.order_number,x.occurred_at,x.cashier_name_snapshot,x.payment_summary,x.total_ugx,x.amount_paid_ugx,x.status].map(cell).join(","))];
+     return result(200,lines.join("\r\n"),{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="salon-owner-report.csv"'});
+    }
+    return result(200,dashboard);
+   }
    if(p==="/api/pos"&&method==="GET"){
     const area=action==="reports"?"reports":action==="audit"?"audit":action==="cashier-summary"?"cashier":action==="services"?"services":action==="stylists"?"stylists":action==="customers"?"customers":action==="inventory"?"inventory":action==="appointments"?"appointments":action==="timecards"?"timecard":action==="commissions"?"reports":"orders";
     if(!perms[area])return fail(403,"You do not have access to this area");
