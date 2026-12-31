@@ -332,7 +332,7 @@ function createLocalStore({userDataPath}) {
      if(discount>0&&(discount>=subtotal||discountReason.length<3))return fail(400,"A discount must be less than the subtotal and include a reason");
      const oid=id(),ref="GN-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomBytes(2).toString("hex").toUpperCase(),total=subtotal-discount+gratuity;
      db.run("BEGIN IMMEDIATE");try{
-     run("INSERT INTO orders(id,order_number,ticket_number,status,cashier_employee_id,cashier_name_snapshot,cashier_session_id,customer_id,subtotal_ugx,gratuity_ugx,total_ugx,balance_ugx,payment_reference,occurred_at,created_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?,?,?,?)",[oid,ref,ref,actor.id,nameOf(actor),s.id,body.customerId||null,subtotal,gratuity,total,total,body.paymentReference||null,now(),now()]);
+     run("INSERT INTO orders(id,order_number,ticket_number,status,cashier_employee_id,cashier_name_snapshot,cashier_session_id,customer_id,subtotal_ugx,discount_ugx,discount_reason,discounted_by_employee_id,gratuity_ugx,total_ugx,balance_ugx,payment_reference,occurred_at,created_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",[oid,ref,ref,actor.id,nameOf(actor),s.id,body.customerId||null,subtotal,discount,discountReason||null,discount>0?actor.id:null,gratuity,total,total,body.paymentReference||null,now(),now()]);
      for(const l of prepared){
       const lineId=id();
       run("INSERT INTO order_items(id,order_id,service_id,product_id,service_name_snapshot,category_name_snapshot,unit_price_ugx,quantity,line_total_ugx,stylist_id,stylist_name_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?,?)",[lineId,oid,l.service.id,l.product?.id||null,l.service.name,l.service.category_name,l.price,l.quantity,l.total,l.stylist?.id||null,l.stylist?.display_name||null]);
