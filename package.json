@@ -1,6 +1,6 @@
 {
   "name": "project-genesis",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "Genesis salon POS and management dashboard",
   "engines": {
@@ -35,6 +35,7 @@
       "package.json"
     ],
     "win": {
+      "icon": "desktop/assets/salon-de-styles.ico",
       "target": [
         {
           "target": "nsis",
@@ -45,6 +46,9 @@
       ]
     },
     "nsis": {
+      "installerIcon": "desktop/assets/salon-de-styles.ico",
+      "uninstallerIcon": "desktop/assets/salon-de-styles.ico",
+      "installerHeaderIcon": "desktop/assets/salon-de-styles.ico",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
