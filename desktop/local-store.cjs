@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS refunds(id TEXT PRIMARY KEY,order_id TEXT NOT NULL RE
 CREATE TABLE IF NOT EXISTS payouts(id TEXT PRIMARY KEY,amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,paid_to TEXT,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS commission_rules(id TEXT PRIMARY KEY,service_id TEXT NOT NULL REFERENCES services(id),stylist_id TEXT REFERENCES stylists(id),rate_basis_points INTEGER NOT NULL DEFAULT 0 CHECK(rate_basis_points BETWEEN 0 AND 10000),flat_ugx INTEGER NOT NULL DEFAULT 0 CHECK(flat_ugx>=0),active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS commission_ledger(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),order_item_id TEXT REFERENCES order_items(id),stylist_id TEXT NOT NULL REFERENCES stylists(id),amount_ugx INTEGER NOT NULL,entry_type TEXT NOT NULL CHECK(entry_type IN ('accrual','refund_reversal')),status TEXT NOT NULL CHECK(status IN ('pending','earned')),created_at TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS commission_rule_scope_unique ON commission_rules(service_id,ifnull(stylist_id,'')) WHERE active=1;
 CREATE TABLE IF NOT EXISTS inventory_items(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,sku TEXT,quantity REAL NOT NULL DEFAULT 0,unit TEXT NOT NULL DEFAULT 'unit',reorder_level REAL NOT NULL DEFAULT 0,cost_ugx INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS stock_movements(id TEXT PRIMARY KEY,item_id TEXT NOT NULL REFERENCES inventory_items(id),quantity_delta REAL NOT NULL,reason TEXT NOT NULL,actor_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT,phone TEXT,email TEXT,notes TEXT,created_at TEXT NOT NULL);
@@ -252,7 +253,7 @@ function createLocalStore({userDataPath}) {
      const rid=id();run("INSERT INTO refunds VALUES(?,?,?,?,?,?,?)",[rid,order.id,amount,reason,method,actor.id,now()]);
      const totalCommission=exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM commission_ledger WHERE order_id=? AND entry_type='accrual'",[order.id])[0].amount;
      const previousReversal=exec("SELECT COALESCE(SUM(-amount_ugx),0) AS amount FROM commission_ledger WHERE order_id=? AND entry_type='refund_reversal'",[order.id])[0].amount;
-     const targetReversal=Math.floor(totalCommission*(refunded+amount)/Math.max(1,order.total_ugx));
+     const targetReversal=Math.floor(totalCommission*(refunded+amount)/Math.max(1,order.subtotal_ugx));
      let remainingReversal=Math.max(0,targetReversal-previousReversal);
      if(remainingReversal>0){const accruals=exec("SELECT stylist_id,amount_ugx FROM commission_ledger WHERE order_id=? AND entry_type='accrual' ORDER BY id",[order.id]);for(const a of accruals){if(remainingReversal<=0)break;const part=Math.min(remainingReversal,a.amount_ugx);run("INSERT INTO commission_ledger VALUES(?,?,?,?,?,'refund_reversal','earned',?)",[id(),order.id,null,a.stylist_id,-part,now()]);remainingReversal-=part;}}
      audit(actor,"REFUND_RECORDED","order",order.id,{refundId:rid,amountUgx:amount,method,reason});persist();return result(201,{ok:true,refundId:rid,remainingRefundableUgx:paid-refunded-amount});
