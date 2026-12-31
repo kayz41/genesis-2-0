@@ -151,6 +151,7 @@ function createLocalStore({userDataPath}) {
     if(body.action==="update-employee"){
      const target=body.employeeId;if(!target||target===actor.id)return fail(400,"Cannot edit your own role here");
      const existing=exec("SELECT * FROM employees WHERE id=?",[target])[0];if(!existing)return fail(404,"Employee not found");
+     if(existing.is_owner&&!actor.is_owner)return fail(403,"Only the primary owner can change the owner account");
      run("UPDATE employees SET role=?,active=?,permissions=? WHERE id=?",[body.role||existing.role,body.active===undefined?existing.active:(body.active?1:0),JSON.stringify(body.permissions??JSON.parse(existing.permissions||"{}")),target]);
      if(body.active===false)run("UPDATE auth_sessions SET revoked_at=? WHERE employee_id=? AND revoked_at IS NULL",[now(),target]);
      audit(actor,"EMPLOYEE_UPDATED","employee",target);persist();return result(200,{ok:true});
