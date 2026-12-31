@@ -9,7 +9,7 @@ async function start(server) {
   const address = await listenLocal(server);
   return {
     origin: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise(resolve => server.close(resolve))
+    close: () => new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve); })
   };
 }
 
