@@ -8,7 +8,7 @@ function createLocalServer({appRoot, localStore}) {
  const root=path.resolve(appRoot);
  return http.createServer(async(req,res)=>{
   const requestUrl=new URL(req.url||"/","http://127.0.0.1");
-  const pathname=decodeURIComponent(requestUrl.pathname);
+  let pathname;try{pathname=decodeURIComponent(requestUrl.pathname);}catch{res.writeHead(400).end("Invalid path");return;}
   const boundPort=server.address()?.port;
   const expectedHost="127.0.0.1:"+boundPort;
   const expectedOrigin="http://"+expectedHost;
