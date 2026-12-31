@@ -149,7 +149,7 @@ async function logout(){
  S.employee=null;S.access={};S.session=null;S.orders=[];orders=[];sessionOpen=false;staff=null;top();show("login");
 }
 function catalog(){
- const host=$("addMen")?.parentElement;if(!host)return;
+ const host=$("serviceCatalog");if(!host)return;
  const serviceHtml=S.services.map(s=>'<button class="servicebtn" data-service="'+esc(s.id)+'"><b>'+esc(s.name)+'</b><small>'+esc(s.category_name||"General")+'</small><strong>'+cash(s.price_ugx)+'</strong></button>').join("");
  const productHtml=S.products.map(p=>'<button class="servicebtn productbtn" data-product="'+esc(p.id)+'"><b>'+esc(p.name)+'</b><small>Retail · '+esc(p.quantity)+' in stock</small><strong>'+cash(p.price_ugx)+'</strong></button>').join("");
  host.innerHTML=serviceHtml+productHtml||'<div class="empty">Add services or retail products in Back Office.</div>';
@@ -291,7 +291,7 @@ async function auditRender(){
 }
 function servicesRender(){
  const h=$("serviceList");h.innerHTML=S.services.map(s=>'<div class="sumrow"><span>'+esc(s.name)+' · '+esc(s.category_name||"General")+'</span><b>'+cash(s.price_ugx)+'</b><span class="row"><button class="btn" data-service-edit="'+esc(s.id)+'">EDIT</button><button class="btn" data-service-remove="'+esc(s.id)+'">DEACTIVATE</button></span></div>').join("")||'<div class="empty">No services configured.</div>';
- h.querySelectorAll("[data-service-remove]").forEach(b=>b.onclick=async()=>{const s=S.services.find(x=>x.id===b.dataset.serviceRemove);try{await api("/api/pos",{action:"manage-service",id:s.id,name:s.name,categoryId:s.category_id,price:Number(s.price_ugx),promptForPrice:s.prompt_for_price,promptForQuantity:s.prompt_for_quantity,active:false});await bootstrap();servicesRender();}catch(e){alert(e.message);}});
+ h.querySelectorAll("[data-service-remove]").forEach(b=>b.onclick=async()=>{const s=S.services.find(x=>x.id===b.dataset.serviceRemove);try{await api("/api/pos",{action:"manage-service",id:s.id,name:s.name,categoryId:s.category_id,price:Number(s.price_ugx),promptForPrice:s.prompt_for_price,promptForQuantity:s.prompt_for_quantity,active:false});await bootstrap();servicesRender();catalog();}catch(e){alert(e.message);}});
  h.querySelectorAll("[data-service-edit]").forEach(b=>b.onclick=async()=>{const s=S.services.find(x=>x.id===b.dataset.serviceEdit);const name=prompt("Service name",s.name);if(name===null)return;const price=Number(prompt("Price in UGX (whole number)",String(s.price_ugx)));if(!Number.isSafeInteger(price)||price<0){alert("Enter a valid whole-number price.");return;}try{await api("/api/pos",{action:"manage-service",id:s.id,name,categoryId:s.category_id,price,promptForPrice:s.prompt_for_price,promptForQuantity:s.prompt_for_quantity,active:true});await bootstrap();servicesRender();}catch(e){alert(e.message);}});
 }
 function stylistsRender(){
@@ -336,7 +336,7 @@ function bind(){
  $("modifySettledOrder").onclick=()=>alert("Order editing is disabled until its audited server workflow is deployed.");
  $("settlementReceipt").onclick=()=>{if(S.settlement){lastOrder=S.settlement;$("receiptPrint").innerHTML=buildReceipt(lastOrder,Number(S.systemSettings?.receiptCopies||1));$("receiptModal").classList.add("open");}};
  $("printClose").onclick=()=>{document.body.classList.add("print-summary");window.onafterprint=()=>document.body.classList.remove("print-summary");window.print();};
- $("addService").onclick=async()=>{const name=$("serviceName").value.trim(),price=Number($("servicePrice").value);if(!name||!Number.isSafeInteger(price)||price<1){alert("Enter a service name and whole-number UGX price.");return;}try{await api("/api/pos",{action:"manage-service",name,categoryId:$("serviceCategory").value||null,price,promptForPrice:false,promptForQuantity:false,active:true});$("serviceName").value="";$("servicePrice").value="";await bootstrap();servicesRender();}catch(e){alert(e.message);}};
+ $("addService").onclick=async()=>{const name=$("serviceName").value.trim(),price=Number($("servicePrice").value);if(!name||!Number.isSafeInteger(price)||price<1){alert("Enter a service name and whole-number UGX price.");return;}try{await api("/api/pos",{action:"manage-service",name,categoryId:$("serviceCategory").value||null,price,promptForPrice:false,promptForQuantity:false,active:true});$("serviceName").value="";$("servicePrice").value="";await bootstrap();servicesRender();catalog();}catch(e){alert(e.message);}};
  $("addBarber").onclick=async()=>{const name=$("barberName").value.trim();if(!name)return;try{await api("/api/pos",{action:"manage-stylist",name,active:true});$("barberName").value="";await bootstrap();stylistsRender();}catch(e){alert(e.message);}};
  document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>show(b.dataset.view));
 }
