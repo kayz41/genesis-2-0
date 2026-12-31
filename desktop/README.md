@@ -24,12 +24,13 @@ The exact parent folder is controlled by Electron's `app.getPath("userData")`. K
 - Local SQLite database initialization and persistence.
 - Local owner authentication, salted PIN hashes, session cookies and role-based access checks.
 - Employee creation and access updates through the local owner API.
-- Service categories, services and stylist catalogue management.
+- Service categories, services, retail product catalogue and stylist catalogue management.
 - Cashier session open/close.
 - Order creation, line snapshots, split tender payments, recorded refunds with refundable-balance limits, and unpaid-order void protection.
 - Local reports and audit events.
-- Customer records, appointment booking with stylist-conflict checks, employee time clock, inventory records and stock adjustments.
-- Cashier cash-movement records and payout ledger.
+- Customer records linked to sales for visit history, appointment booking with stylist-conflict checks, employee time clock, consumable inventory and retail stock adjustments.
+- Cashier opening float, cash-in/cash-out movements, expected-versus-counted closing reconciliation, payout ledger and closeout gate.
+- Stylist commission rules, earned commission ledger, proportional refund reversals and capped commission payouts.
 - Native Windows save/open dialogs for database backup and integrity-checked restore.
 - Automated tests for fresh owner login and core offline POS transaction flow.
 
@@ -43,7 +44,7 @@ This milestone is the local foundation, not a declaration that every salon workf
 - Commission calculations and commission ledger.
 - Native printer discovery, drawer kick and real payment-provider integrations.
 - Verified backup/restore workflow and disaster-recovery test.
-- Full owner/staff PIN management UX, lockout/rate limiting and session expiry UX.
+- PIN attempt throttling/lockout policy, richer session-expiry UX and role-specific acceptance testing.
 - Windows installer build, clean-machine installation and offline acceptance tests.
 
 The ZeusPOS database remains a read-only workflow reference. No Zeus credentials, password values, or production records are copied into this local database.
