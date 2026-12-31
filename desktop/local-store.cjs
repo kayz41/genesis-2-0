@@ -211,8 +211,11 @@ function createLocalStore({userDataPath}) {
     if(action==="reports"){
      const today=now().slice(0,10);
      const sums=exec("SELECT COUNT(*) AS order_count,SUM(CASE WHEN status='settled' THEN 1 ELSE 0 END) AS paid_order_count,SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending_order_count,COALESCE(SUM(CASE WHEN status NOT IN ('void','combined') THEN total_ugx ELSE 0 END),0) AS sales_ugx,COALESCE(SUM(amount_paid_ugx),0) AS collected_ugx,COALESCE(SUM(balance_ugx),0) AS outstanding_ugx FROM orders WHERE substr(occurred_at,1,10)=? AND (?=1 OR cashier_employee_id=?)",[today,admin?1:0,actor.id])[0];
-     const paymentMethods=exec("SELECT method,SUM(amount_ugx) AS amount_ugx FROM payments WHERE substr(created_at,1,10)=? GROUP BY method",[today]);
-     return result(200,{ok:true,today:sums,paymentMethods});
+     const paymentMethods=exec("SELECT p.method,SUM(p.amount_ugx) AS amount_ugx FROM payments p JOIN orders o ON o.id=p.order_id WHERE substr(p.created_at,1,10)=? AND (?=1 OR o.cashier_employee_id=?) GROUP BY p.method",[today,admin?1:0,actor.id]);
+     const refundsUgx=Number(exec("SELECT COALESCE(SUM(r.amount_ugx),0) AS amount FROM refunds r JOIN orders o ON o.id=r.order_id WHERE substr(r.created_at,1,10)=? AND (?=1 OR o.cashier_employee_id=?)",[today,admin?1:0,actor.id])[0].amount||0);
+     const payoutsUgx=Number(exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM payouts WHERE substr(created_at,1,10)=? AND (?=1 OR employee_id=?)",[today,admin?1:0,actor.id])[0].amount||0);
+     sums.net_collected_ugx=Number(sums.collected_ugx||0)-refundsUgx;sums.refunds_ugx=refundsUgx;sums.payouts_ugx=payoutsUgx;
+     return result(200,{ok:true,today:sums,paymentMethods,refundsUgx,payoutsUgx});
     }
     if(action==="customers")return result(200,{ok:true,customers:exec("SELECT c.*,COUNT(CASE WHEN o.status='settled' THEN 1 END) AS visit_count,MAX(CASE WHEN o.status='settled' THEN o.occurred_at END) AS last_visit,COALESCE(SUM(CASE WHEN o.status='settled' THEN o.total_ugx ELSE 0 END),0) AS total_spend FROM customers c LEFT JOIN orders o ON o.customer_id=c.id GROUP BY c.id ORDER BY c.last_name,c.first_name LIMIT 1000")});
     if(action==="inventory")return result(200,{ok:true,items:exec("SELECT * FROM inventory_items WHERE active=1 ORDER BY name"),products:exec("SELECT * FROM products WHERE active=1 ORDER BY name"),movements:exec("SELECT m.*,i.name AS item_name FROM stock_movements m JOIN inventory_items i ON i.id=m.item_id ORDER BY m.created_at DESC LIMIT 200"),productMovements:exec("SELECT m.*,p.name AS product_name FROM product_stock_movements m JOIN products p ON p.id=m.product_id ORDER BY m.created_at DESC LIMIT 200")});
