@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: salon-desktop-validation-${{ github.ref }}
-  cancel-in-progress: true
+  group: salon-desktop-validation-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   windows-test-and-package:
