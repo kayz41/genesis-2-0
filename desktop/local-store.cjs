@@ -308,13 +308,15 @@ function createLocalStore({userDataPath}) {
      const paid=exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM payments WHERE order_id=?",[order.id])[0].amount;
      const refunded=exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM refunds WHERE order_id=?",[order.id])[0].amount;
      if(amount>paid-refunded)return fail(409,"Refund exceeds the amount collected less previous refunds");
+     db.run("BEGIN IMMEDIATE");try{
      const rid=id();run("INSERT INTO refunds VALUES(?,?,?,?,?,?,?)",[rid,order.id,amount,reason,method,actor.id,now()]);
      const totalCommission=exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM commission_ledger WHERE order_id=? AND entry_type='accrual'",[order.id])[0].amount;
      const previousReversal=exec("SELECT COALESCE(SUM(-amount_ugx),0) AS amount FROM commission_ledger WHERE order_id=? AND entry_type='refund_reversal'",[order.id])[0].amount;
      const targetReversal=Math.floor(totalCommission*(refunded+amount)/Math.max(1,order.subtotal_ugx));
      let remainingReversal=Math.max(0,targetReversal-previousReversal);
      if(remainingReversal>0){const accruals=exec("SELECT stylist_id,amount_ugx FROM commission_ledger WHERE order_id=? AND entry_type='accrual' ORDER BY id",[order.id]);for(const a of accruals){if(remainingReversal<=0)break;const part=Math.min(remainingReversal,a.amount_ugx);run("INSERT INTO commission_ledger VALUES(?,?,?,?,?,'refund_reversal','earned',?)",[id(),order.id,null,a.stylist_id,-part,now()]);remainingReversal-=part;}}
-     audit(actor,"REFUND_RECORDED","order",order.id,{refundId:rid,amountUgx:amount,method,reason});persist();return result(201,{ok:true,refundId:rid,remainingRefundableUgx:paid-refunded-amount});
+     audit(actor,"REFUND_RECORDED","order",order.id,{refundId:rid,amountUgx:amount,method,reason});db.run("COMMIT");persist();return result(201,{ok:true,refundId:rid,remainingRefundableUgx:paid-refunded-amount});
+     }catch(error){db.run("ROLLBACK");throw error;}
     }
     if(action==="create-payout"){
      if(!safeInt(body.amount)||body.amount<1||String(body.reason||"").trim().length<3)return fail(400,"Enter a payout amount and reason");
