@@ -221,10 +221,17 @@ async function cashout(){
  text("outCash",cash(methods.find(x=>x.method==="Cash")?.amount_ugx||0));text("outMtn",cash(methods.find(x=>x.method==="MTN Mobile Money")?.amount_ugx||0));text("outAirtel",cash(methods.find(x=>x.method==="Airtel Money")?.amount_ugx||0));
  text("dayOrders",day.order_count);text("dayPaidOrders",day.paid_order_count);text("dayPendingOrders",day.pending_order_count);text("daySales",cash(day.sales_ugx||day.collected_ugx||0));text("daySessions",sessionSummary?.closedSessions||0);text("dayGrandTotal",cash(day.sales_ugx||day.collected_ugx||0));
 }
+async function commissionsRender(){
+ let h=$("commissionManagement");if(!h){h=document.createElement("div");h.id="commissionManagement";h.className="card";$("backoffice").appendChild(h);}
+ const b=await api("/api/pos?action=commissions");
+ h.innerHTML='<h2>Stylist commission rules</h2><p class="muted">Set a percentage and/or fixed amount per completed service line. Commission becomes earned when the order is fully paid; refunds create proportional reversals.</p><div class="grid two"><div class="field"><label>Service</label><select id="commissionService">'+S.services.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join("")+'</select></div><div class="field"><label>Stylist (optional: default for all stylists)</label><select id="commissionStylist"><option value="">All stylists</option>'+S.stylists.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.display_name)+'</option>').join("")+'</select></div><div class="field"><label>Commission percentage</label><input id="commissionRate" type="number" min="0" max="100" step="0.1" value="0"></div><div class="field"><label>Fixed commission per service (UGX)</label><input id="commissionFlat" type="number" min="0" value="0"></div></div><button class="btn gold" id="saveCommissionRule">SAVE COMMISSION RULE</button><h3>Active rules</h3>'+(b.rules||[]).map(x=>'<div class="sumrow"><span><b>'+esc(x.service_name)+'</b><small> '+esc(x.stylist_name||"All stylists")+'</small></span><span>'+Number(x.rate_basis_points)/100+'% + '+cash(x.flat_ugx)+'</span></div>').join("")+'<h3>Recent commission ledger</h3>'+(b.ledger||[]).slice(0,100).map(x=>'<div class="sumrow"><span>'+esc(x.stylist_name)+' · '+esc(x.order_number)+'<small> '+esc(x.entry_type)+' · '+esc(x.status)+'</small></span><b>'+cash(x.amount_ugx)+'</b></div>').join("");
+ $("saveCommissionRule").onclick=async()=>{try{await api("/api/pos",{action:"manage-commission-rule",serviceId:$("commissionService").value,stylistId:$("commissionStylist").value||null,ratePercent:Number($("commissionRate").value),flatUgx:Number($("commissionFlat").value)});await commissionsRender();alert("Commission rule saved.");}catch(e){alert(e.message);}};
+}
 async function backoffice(){
  await bootstrap();servicesRender();stylistsRender();categoriesRender();settingsRender();
  if(S.employee?.isOwner||S.employee?.role==="admin")await employeesRender();
  if(can("audit"))await auditRender();
+ if(can("reports"))await commissionsRender();
 }
 function categoriesRender(){
  const select=$("serviceCategory");
