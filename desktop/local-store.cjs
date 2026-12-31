@@ -244,6 +244,7 @@ function createLocalStore({userDataPath}) {
      }
      const gratuity=body.gratuity||0;if(!safeInt(gratuity))return fail(400,"Invalid gratuity");
      const oid=id(),ref="GN-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomBytes(2).toString("hex").toUpperCase(),total=subtotal+gratuity;
+     db.run("BEGIN IMMEDIATE");try{
      run("INSERT INTO orders(id,order_number,ticket_number,status,cashier_employee_id,cashier_name_snapshot,cashier_session_id,customer_id,subtotal_ugx,gratuity_ugx,total_ugx,balance_ugx,payment_reference,occurred_at,created_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?,?,?,?)",[oid,ref,ref,actor.id,nameOf(actor),s.id,body.customerId||null,subtotal,gratuity,total,total,body.paymentReference||null,now(),now()]);
      for(const l of prepared){
       const lineId=id();
@@ -257,16 +258,19 @@ function createLocalStore({userDataPath}) {
        if(rule){const commission=Math.floor(l.total*rule.rate_basis_points/10000)+rule.flat_ugx*l.quantity;if(commission>0)run("INSERT INTO commission_ledger VALUES(?,?,?,?,?,'accrual','pending',?)",[id(),oid,lineId,l.stylist.id,commission,now()]);}
       }
      }
-     audit(actor,"ORDER_CREATED","order",oid,{orderNumber:ref,totalUgx:total});persist();return result(201,{ok:true,order:{id:oid,orderNumber:ref,ticketNumber:ref,status:"pending",subtotalUgx:subtotal,gratuityUgx:gratuity,totalUgx:total,balanceUgx:total}});
+     audit(actor,"ORDER_CREATED","order",oid,{orderNumber:ref,totalUgx:total});db.run("COMMIT");persist();return result(201,{ok:true,order:{id:oid,orderNumber:ref,ticketNumber:ref,status:"pending",subtotalUgx:subtotal,gratuityUgx:gratuity,totalUgx:total,balanceUgx:total}});
+     }catch(error){db.run("ROLLBACK");throw error;}
     }
     if(action==="add-payment"){
      const {orderId,amount,tendered,method}=body;if(!safeInt(amount)||amount<1||!safeInt(tendered)||tendered<amount||!METHODS.includes(method))return fail(400,"Invalid payment details");
      const o=exec("SELECT * FROM orders WHERE id=?",[orderId])[0];if(!o||o.status==="void"||o.balance_ugx<amount)return fail(409,"Order not found or balance changed");
      const change=method==="Cash"?tendered-amount:0,remaining=o.balance_ugx-amount;
+     db.run("BEGIN IMMEDIATE");try{
      run("UPDATE orders SET amount_paid_ugx=amount_paid_ugx+?,balance_ugx=?,change_ugx=change_ugx+?,status=?,payment_summary=?,payment_reference=COALESCE(?,payment_reference) WHERE id=?",[amount,remaining,change,remaining===0?"settled":"pending",method,body.reference||null,orderId]);
      run("INSERT INTO payments VALUES(?,?,?,?,?,?,?,?,?,?)",[id(),orderId,amount,tendered,change,method,body.reference||null,actor.id,nameOf(actor),now()]);
      if(remaining===0)run("UPDATE commission_ledger SET status='earned' WHERE order_id=? AND status='pending'",[orderId]);
-     audit(actor,"PAYMENT_RECEIVED","order",orderId,{amount,method});persist();return result(201,{ok:true,order:exec("SELECT * FROM orders WHERE id=?",[orderId])[0]});
+     audit(actor,"PAYMENT_RECEIVED","order",orderId,{amount,method});db.run("COMMIT");persist();return result(201,{ok:true,order:exec("SELECT * FROM orders WHERE id=?",[orderId])[0]});
+     }catch(error){db.run("ROLLBACK");throw error;}
     }
     if(action==="void-order"){
      const o=exec("SELECT * FROM orders WHERE id=?",[body.orderId])[0];if(!o||o.amount_paid_ugx>0||o.status==="void")return fail(409,"Paid orders require a recorded refund; this order cannot be voided");
