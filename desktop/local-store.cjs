@@ -97,7 +97,7 @@ function createLocalStore({userDataPath}) {
     if(body.action==="login"){
      const key=headers.remoteAddress||"local",attempt=loginAttempts.get(key)||{count:0,lockedUntil:0};
      if(attempt.lockedUntil>Date.now())return fail(429,"Too many incorrect PIN attempts. Wait one minute and try again.");
-     const pin=String(body.pin||"");if(!/^\\d{1,4}$/.test(pin))return fail(400,"Enter your PIN");
+     const pin=String(body.pin||"");if(!/^\d{1,4}$/.test(pin))return fail(400,"Enter your PIN");
      const e=exec("SELECT * FROM employees WHERE active=1").find(row=>verifyPin(pin,row.pin_hash));
      if(!e){attempt.count++;if(attempt.count>=5){attempt.count=0;attempt.lockedUntil=Date.now()+60000;}loginAttempts.set(key,attempt);return fail(401,"PIN not recognized");}
      loginAttempts.delete(key);
