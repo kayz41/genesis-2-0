@@ -103,7 +103,7 @@ function renderOperations(d){
 function render(d){
  state.data=d;renderKpis(d);renderChart(d);renderServices(d);renderStaff(d);renderPayments(d);renderActivity(d);renderRecent(d);renderOperations(d);renderObservations(d);
  const title=$(".heading h1");if(title&&!title.dataset.personalized){title.textContent="Owner dashboard";title.dataset.personalized="1";}
- const foot=$(".sidefoot");if(foot)foot.innerHTML="<strong>GENESIS LIVE</strong>Authenticated Owner Dashboard · Neon records";
+ const foot=$(".sidefoot");if(foot)foot.innerHTML=window.genesisDesktop?.isDesktop?"<strong>SALON DE STYLES DESKTOP</strong>Local SQLite records · offline capable":"<strong>GENESIS LIVE</strong>Authenticated Owner Dashboard · Neon records";
 }
 function query(){
  const params=new URLSearchParams({period:state.period});
