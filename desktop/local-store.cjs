@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS salon_settings(singleton INTEGER PRIMARY KEY CHECK(si
 CREATE TABLE IF NOT EXISTS system_settings(singleton INTEGER PRIMARY KEY CHECK(singleton=1),settings TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cashier_sessions(id TEXT PRIMARY KEY,employee_id TEXT NOT NULL REFERENCES employees(id),employee_name_snapshot TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT,status TEXT NOT NULL CHECK(status IN ('open','closed')));
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_cashier ON cashier_sessions(status) WHERE status='open';
-CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,order_number TEXT NOT NULL UNIQUE,ticket_number TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('pending','settled','void','combined')),cashier_employee_id TEXT REFERENCES employees(id),cashier_name_snapshot TEXT NOT NULL,cashier_session_id TEXT REFERENCES cashier_sessions(id),customer_id TEXT REFERENCES customers(id),subtotal_ugx INTEGER NOT NULL,gratuity_ugx INTEGER NOT NULL,total_ugx INTEGER NOT NULL,amount_paid_ugx INTEGER NOT NULL DEFAULT 0,balance_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL DEFAULT 0,payment_summary TEXT,payment_reference TEXT,void_reason TEXT,voided_at TEXT,occurred_at TEXT NOT NULL,created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,order_number TEXT NOT NULL UNIQUE,ticket_number TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('pending','settled','void','combined')),cashier_employee_id TEXT REFERENCES employees(id),cashier_name_snapshot TEXT NOT NULL,cashier_session_id TEXT REFERENCES cashier_sessions(id),customer_id TEXT REFERENCES customers(id),split_from_order_id TEXT REFERENCES orders(id),combined_into_order_id TEXT REFERENCES orders(id),subtotal_ugx INTEGER NOT NULL,gratuity_ugx INTEGER NOT NULL,total_ugx INTEGER NOT NULL,amount_paid_ugx INTEGER NOT NULL DEFAULT 0,balance_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL DEFAULT 0,payment_summary TEXT,payment_reference TEXT,void_reason TEXT,voided_at TEXT,occurred_at TEXT NOT NULL,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS order_items(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),service_id TEXT REFERENCES services(id),product_id TEXT REFERENCES products(id),service_name_snapshot TEXT NOT NULL,category_name_snapshot TEXT,unit_price_ugx INTEGER NOT NULL,quantity INTEGER NOT NULL,line_total_ugx INTEGER NOT NULL,stylist_id TEXT REFERENCES stylists(id),stylist_name_snapshot TEXT);
 CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,tendered_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL,method TEXT NOT NULL,reference TEXT,received_by_employee_id TEXT REFERENCES employees(id),received_by_name_snapshot TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS refunds(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,method TEXT NOT NULL,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
@@ -67,6 +67,8 @@ function createLocalStore({userDataPath}) {
   if(!hasColumn("employees","must_change_pin"))target.run("ALTER TABLE employees ADD COLUMN must_change_pin INTEGER NOT NULL DEFAULT 0");
   if(!hasColumn("payouts","session_id"))target.run("ALTER TABLE payouts ADD COLUMN session_id TEXT REFERENCES cashier_sessions(id)");
   if(!hasColumn("orders","customer_id"))target.run("ALTER TABLE orders ADD COLUMN customer_id TEXT REFERENCES customers(id)");
+  if(!hasColumn("orders","split_from_order_id"))target.run("ALTER TABLE orders ADD COLUMN split_from_order_id TEXT REFERENCES orders(id)");
+  if(!hasColumn("orders","combined_into_order_id"))target.run("ALTER TABLE orders ADD COLUMN combined_into_order_id TEXT REFERENCES orders(id)");
   if(!hasColumn("order_items","product_id"))target.run("ALTER TABLE order_items ADD COLUMN product_id TEXT REFERENCES products(id)");
  };
  const persist=()=>{
@@ -290,6 +292,37 @@ function createLocalStore({userDataPath}) {
      run("INSERT INTO payments VALUES(?,?,?,?,?,?,?,?,?,?)",[id(),orderId,amount,tendered,change,method,body.reference||null,actor.id,nameOf(actor),now()]);
      if(remaining===0)run("UPDATE commission_ledger SET status='earned' WHERE order_id=? AND status='pending'",[orderId]);
      audit(actor,"PAYMENT_RECEIVED","order",orderId,{amount,method});db.run("COMMIT");persist();return result(201,{ok:true,order:exec("SELECT * FROM orders WHERE id=?",[orderId])[0]});
+     }catch(error){db.run("ROLLBACK");throw error;}
+    }
+    if(action==="split-order"){
+     const order=exec("SELECT * FROM orders WHERE id=?",[body.orderId])[0],itemIds=Array.isArray(body.itemIds)?[...new Set(body.itemIds)]:[];
+     if(!order||order.status!=="pending"||order.amount_paid_ugx>0||itemIds.length<1)return fail(409,"Only unpaid pending orders can be split");
+     const lines=exec("SELECT * FROM order_items WHERE order_id=?",[order.id]),selected=lines.filter(x=>itemIds.includes(x.id)),remaining=lines.filter(x=>!itemIds.includes(x.id));
+     if(selected.length!==itemIds.length||!remaining.length)return fail(400,"Choose valid items and leave at least one item on the original order");
+     const selectedSubtotal=selected.reduce((n,x)=>n+x.line_total_ugx,0),remainingSubtotal=remaining.reduce((n,x)=>n+x.line_total_ugx,0);
+     const newId=id(),newRef="GN-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomBytes(2).toString("hex").toUpperCase();
+     db.run("BEGIN IMMEDIATE");try{
+      run("INSERT INTO orders(id,order_number,ticket_number,status,cashier_employee_id,cashier_name_snapshot,cashier_session_id,customer_id,split_from_order_id,subtotal_ugx,gratuity_ugx,total_ugx,balance_ugx,occurred_at,created_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?,?,?,?)",[newId,newRef,newRef,order.cashier_employee_id,order.cashier_name_snapshot,order.cashier_session_id,order.customer_id,order.id,selectedSubtotal,0,selectedSubtotal,selectedSubtotal,now(),now()]);
+      for(const line of selected){run("UPDATE order_items SET order_id=? WHERE id=?",[newId,line.id]);run("UPDATE commission_ledger SET order_id=? WHERE order_item_id=? AND status='pending'",[newId,line.id]);}
+      run("UPDATE orders SET subtotal_ugx=?,total_ugx=?,balance_ugx=? WHERE id=?",[remainingSubtotal,remainingSubtotal+order.gratuity_ugx,remainingSubtotal+order.gratuity_ugx,order.id]);
+      audit(actor,"ORDER_SPLIT","order",order.id,{newOrderId:newId,itemIds});audit(actor,"ORDER_CREATED_FROM_SPLIT","order",newId,{sourceOrderId:order.id});
+      db.run("COMMIT");persist();return result(200,{ok:true,order:exec("SELECT * FROM orders WHERE id=?",[newId])[0]});
+     }catch(error){db.run("ROLLBACK");throw error;}
+    }
+    if(action==="combine-orders"){
+     const orderIds=Array.isArray(body.orderIds)?[...new Set(body.orderIds)]:[];
+     if(orderIds.length<2)return fail(400,"Select at least two unpaid orders to combine");
+     const placeholders=orderIds.map(()=>"?").join(",");
+     const selected=exec("SELECT * FROM orders WHERE id IN ("+placeholders+")",orderIds);
+     if(selected.length!==orderIds.length||selected.some(o=>o.status!=="pending"||o.amount_paid_ugx>0))return fail(409,"Only unpaid pending orders can be combined");
+     const base=selected[0];
+     if(selected.some(o=>o.cashier_session_id!==base.cashier_session_id||o.cashier_employee_id!==base.cashier_employee_id||o.customer_id!==base.customer_id))return fail(409,"Orders must belong to the same cashier session and customer");
+     const targetId=base.id,otherIds=selected.slice(1).map(o=>o.id),subtotal=selected.reduce((n,o)=>n+o.subtotal_ugx,0),gratuity=selected.reduce((n,o)=>n+o.gratuity_ugx,0),total=subtotal+gratuity;
+     db.run("BEGIN IMMEDIATE");try{
+      for(const otherId of otherIds){const lines=exec("SELECT id FROM order_items WHERE order_id=?",[otherId]);for(const line of lines){run("UPDATE order_items SET order_id=? WHERE id=?",[targetId,line.id]);run("UPDATE commission_ledger SET order_id=? WHERE order_item_id=? AND status='pending'",[targetId,line.id]);}run("UPDATE orders SET status='combined',combined_into_order_id=?,balance_ugx=0 WHERE id=?",[targetId,otherId]);}
+      run("UPDATE orders SET subtotal_ugx=?,gratuity_ugx=?,total_ugx=?,balance_ugx=? WHERE id=?",[subtotal,gratuity,total,total,targetId]);
+      audit(actor,"ORDERS_COMBINED","order",targetId,{combinedOrderIds:orderIds});
+      db.run("COMMIT");persist();return result(200,{ok:true,order:exec("SELECT * FROM orders WHERE id=?",[targetId])[0]});
      }catch(error){db.run("ROLLBACK");throw error;}
     }
     if(action==="void-order"){
