@@ -1,0 +1,39 @@
+name: Salon De Styles desktop validation
+
+on:
+  push:
+    branches:
+      - desktop/salon-de-styles-firebird-migration
+  pull_request:
+    branches:
+      - desktop/salon-de-styles-firebird-migration
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-test-and-package:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm install
+      - name: Run automated tests
+        run: npm test
+      - name: Build Windows installer
+        run: npm run desktop:dist:win
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Salon-De-Styles-Windows-Installer
+          path: release/*.exe
+          if-no-files-found: error
+          retention-days: 14
