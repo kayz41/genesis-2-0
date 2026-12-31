@@ -3,7 +3,7 @@
 **Date:** 2026-12-31  
 **Project identity:** Project Genesis  
 **Customer-facing application:** Salon De Styles  
-**Status:** Decision to migrate away from the current Neon/Vercel runtime; Firebird compatibility is pending inspection of the original ZeusPOS installation and database files.
+**Status:** Embedded SQLite local-first desktop runtime selected and implemented. Firebird is retained only as a read-only ZeusPOS workflow reference; Neon/Vercel are not required for local desktop operations.
 
 ## 1. Why this decision is recorded
 
