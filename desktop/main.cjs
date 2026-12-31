@@ -33,7 +33,7 @@ async function createWindow(localUrl) {
     minWidth: 1024,
     minHeight: 700,
     show: false,
-    title: "Project Genesis",
+    title: "Salon De Styles",
     backgroundColor: "#0b0c0f",
     autoHideMenuBar: true,
     webPreferences: {
@@ -68,7 +68,7 @@ async function createWindow(localUrl) {
 }
 
 app.whenReady().then(async () => {
-  app.setAppUserModelId("com.projectgenesis.desktop");
+  app.setAppUserModelId("com.salondestyles.desktop");
   ipcMain.handle("genesis:version", () => app.getVersion());
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
 
