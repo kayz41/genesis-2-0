@@ -1,0 +1,31 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const os=require("node:os");
+const path=require("node:path");
+const {createLocalStore}=require("../desktop/local-store.cjs");
+
+test("stylist commissions accrue on payment and reverse proportionally on refund",async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"salon-commission-"));
+ const store=createLocalStore({userDataPath:dir});await store.init();
+ const login=await store.handle({method:"POST",url:"/api/auth",body:{action:"login",pin:"1"}});
+ const cookie=login.headers["Set-Cookie"].split(";")[0];
+ const call=(method,url,body={})=>store.handle({method,url,body,headers:{cookie}});
+ await call("POST","/api/pos",{action:"open-cashier"});
+ const category=await call("POST","/api/pos",{action:"manage-category",name:"Hair"});
+ const service=await call("POST","/api/pos",{action:"manage-service",name:"Styling",categoryId:category.body.category.id,price:10000});
+ const stylist=await call("POST","/api/pos",{action:"manage-stylist",name:"Stylist B"});
+ const rule=await call("POST","/api/pos",{action:"manage-commission-rule",serviceId:service.body.service.id,stylistId:stylist.body.stylist.id,ratePercent:10,flatUgx:500});
+ assert.equal(rule.status,200);
+ const order=await call("POST","/api/pos",{action:"create-order",items:[{serviceId:service.body.service.id,quantity:2,stylistId:stylist.body.stylist.id}]});
+ assert.equal(order.status,201);
+ let report=await call("GET","/api/pos?action=commissions");
+ assert.equal(report.body.ledger[0].amount_ugx,3000);assert.equal(report.body.ledger[0].status,"pending");
+ await call("POST","/api/pos",{action:"add-payment",orderId:order.body.order.id,amount:20000,tendered:20000,method:"Cash"});
+ report=await call("GET","/api/pos?action=commissions");
+ assert.equal(report.body.ledger[0].status,"earned");
+ await call("POST","/api/pos",{action:"create-refund",orderId:order.body.order.id,amount:5000,reason:"Partial service refund",method:"Cash"});
+ report=await call("GET","/api/pos?action=commissions");
+ assert.equal(report.body.ledger.reduce((sum,x)=>sum+x.amount_ugx,0),2250);
+ fs.rmSync(dir,{recursive:true,force:true});
+});
