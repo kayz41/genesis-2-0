@@ -6,7 +6,8 @@ const MIME = {".html":"text/html; charset=utf-8",".js":"text/javascript; charset
 
 function createLocalServer({appRoot, localStore}) {
  const root=path.resolve(appRoot);
- return http.createServer(async(req,res)=>{
+ let server;
+ server=http.createServer(async(req,res)=>{
   const requestUrl=new URL(req.url||"/","http://127.0.0.1");
   let pathname;try{pathname=decodeURIComponent(requestUrl.pathname);}catch{res.writeHead(400).end("Invalid path");return;}
   const boundPort=server.address()?.port;
@@ -46,6 +47,7 @@ function createLocalServer({appRoot, localStore}) {
    if(req.method==="HEAD")res.end();else fs.createReadStream(filePath).pipe(res);
   }catch{res.writeHead(404).end("Not found");}
  });
+ return server;
 }
 function listenLocal(server){return new Promise((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",()=>{server.removeListener("error",reject);resolve(server.address());});});}
 module.exports={createLocalServer,listenLocal};
