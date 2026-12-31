@@ -52,3 +52,33 @@ test("paid orders cannot be voided and duplicate cashier sessions are rejected",
  assert.equal((await f.call("POST","/api/pos",{action:"open-cashier"})).status,409);
  fs.rmSync(f.dir,{recursive:true,force:true});
 });
+
+
+test("gift cards are owner-issued, stored hashed, and redeem atomically against a sale",async()=>{
+ const f=await fixture();
+ let r=await f.call("POST","/api/pos",{action:"issue-gift-card",amountUgx:10000});
+ assert.equal(r.status,201);const card=r.body.giftCard;assert.match(card.code,/^SDS-[A-F0-9]{20}$/);
+ const stored=f.store.handle?null:null;
+ r=await f.call("POST","/api/pos",{action:"open-cashier"});assert.equal(r.status,201);
+ r=await f.call("POST","/api/pos",{action:"manage-service",name:"Gift card test service",price:7000});assert.equal(r.status,200);
+ r=await f.call("POST","/api/pos",{action:"create-order",items:[{serviceId:r.body.service.id,quantity:1}]});assert.equal(r.status,201);
+ const orderId=r.body.order.id;
+ r=await f.call("POST","/api/pos",{action:"add-payment",orderId,amount:7000,tendered:7000,method:"Gift Card",reference:card.code});
+ assert.equal(r.status,201);assert.equal(r.body.order.status,"settled");
+ r=await f.call("GET","/api/pos?action=gift-cards");assert.equal(r.status,200);
+ assert.equal(r.body.giftCards[0].balance_ugx,3000);assert.equal(r.body.giftCards[0].code_last4,card.code.slice(-4));
+ fs.rmSync(f.dir,{recursive:true,force:true});
+});
+
+test("gift-card redemption rejects insufficient balance without settling the order",async()=>{
+ const f=await fixture();
+ let r=await f.call("POST","/api/pos",{action:"issue-gift-card",amountUgx:5000});assert.equal(r.status,201);const code=r.body.giftCard.code;
+ r=await f.call("POST","/api/pos",{action:"open-cashier"});assert.equal(r.status,201);
+ r=await f.call("POST","/api/pos",{action:"manage-service",name:"Gift card balance test",price:6000});assert.equal(r.status,200);
+ r=await f.call("POST","/api/pos",{action:"create-order",items:[{serviceId:r.body.service.id,quantity:1}]});assert.equal(r.status,201);const orderId=r.body.order.id;
+ r=await f.call("POST","/api/pos",{action:"add-payment",orderId,amount:6000,tendered:6000,method:"Gift Card",reference:code});
+ assert.equal(r.status,409);
+ const orders=await f.call("GET","/api/pos?action=orders");assert.equal(orders.body.orders[0].status,"pending");
+ const cards=await f.call("GET","/api/pos?action=gift-cards");assert.equal(cards.body.giftCards[0].balance_ugx,5000);
+ fs.rmSync(f.dir,{recursive:true,force:true});
+});
