@@ -77,7 +77,7 @@ function createLocalStore({userDataPath}) {
    if(p==="/api/payment-status"&&method==="GET")return result(200,{ok:true,providers:{cash:"manual",mtn:"manual",airtel:"manual",card:"disabled"}});
    if(p==="/api/auth"&&method==="POST"){
     if(body.action==="login"){
-     const pin=String(body.pin||"");if(!/^\\d{1,4}$/.test(pin))return fail(400,"Enter your PIN");
+     const pin=String(body.pin||"");if(!/^\d{1,4}$/.test(pin))return fail(400,"Enter your PIN");
      const e=exec("SELECT * FROM employees WHERE active=1").find(row=>verifyPin(pin,row.pin_hash));
      if(!e)return fail(401,"PIN not recognized");
      const sessionToken=crypto.randomBytes(32).toString("base64url"),expires=new Date(Date.now()+12*3600000).toISOString();
@@ -107,7 +107,7 @@ function createLocalStore({userDataPath}) {
     if(!admin)return fail(403,"Administrator access required");
     if(body.action==="set-my-pin"||body.action==="set-pin"){
      const target=body.action==="set-my-pin"?actor.id:body.employeeId;
-     if(!/^\\d{1,4}$/.test(String(body.pin||"")))return fail(400,"PIN must contain 1 to 4 digits");
+     if(!/^\d{1,4}$/.test(String(body.pin||"")))return fail(400,"PIN must contain 1 to 4 digits");
      const targetRow=exec("SELECT * FROM employees WHERE id=?",[target])[0];if(!targetRow)return fail(404,"Employee not found");
      if(target!==actor.id&&targetRow.is_owner&&!actor.is_owner)return fail(403,"Only the primary owner can manage the owner account");
      if(exec("SELECT id,pin_hash FROM employees WHERE active=1 AND id<>?",[target]).some(row=>verifyPin(body.pin,row.pin_hash)))return fail(409,"That PIN is already assigned");
@@ -122,7 +122,7 @@ function createLocalStore({userDataPath}) {
     }
     if(body.action==="create-employee"){
      const first=String(body.firstName||"").trim(),last=String(body.lastName||"").trim(),pin=String(body.pin||""),role=body.role;
-     if(!first||!last||!["admin","cashier"].includes(role)||!/^\\d{1,4}$/.test(pin))return fail(400,"Provide names, role and a 1–4 digit PIN");
+     if(!first||!last||!["admin","cashier"].includes(role)||!/^\d{1,4}$/.test(pin))return fail(400,"Provide names, role and a 1–4 digit PIN");
      const eid=id();if(exec("SELECT id,pin_hash FROM employees WHERE active=1").some(row=>verifyPin(pin,row.pin_hash)))return fail(409,"That PIN is already assigned");
      run("INSERT INTO employees(id,first_name,last_name,role,pin_hash,permissions,created_at) VALUES(?,?,?,?,?,?,?)",[eid,first,last,role,hashPin(pin),JSON.stringify(body.permissions||{}),now()]);
      audit(actor,"EMPLOYEE_CREATED","employee",eid);persist();return result(201,{ok:true,employee:exec("SELECT id,first_name,last_name,role,active,is_owner,permissions FROM employees WHERE id=?",[eid])[0]});
