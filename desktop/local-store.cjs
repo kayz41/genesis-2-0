@@ -19,10 +19,9 @@ const verifyPin = (pin,encoded) => {
   return actual.length===expected.length&&crypto.timingSafeEqual(actual,expected);
  } catch { return false; }
 };
-const fingerprint = pin => crypto.createHash("sha256").update("salon-de-styles-local-pin-v1:"+String(pin)).digest("hex");
 const schema = `
 PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS employees(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('cashier','admin')),is_owner INTEGER NOT NULL DEFAULT 0,pin_hash TEXT NOT NULL,pin_fingerprint TEXT NOT NULL UNIQUE,active INTEGER NOT NULL DEFAULT 1,permissions TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS employees(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('cashier','admin')),is_owner INTEGER NOT NULL DEFAULT 0,pin_hash TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1,permissions TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_owner ON employees(is_owner) WHERE is_owner=1 AND active=1;
 CREATE TABLE IF NOT EXISTS auth_sessions(token_hash TEXT PRIMARY KEY,employee_id TEXT NOT NULL REFERENCES employees(id),expires_at TEXT NOT NULL,revoked_at TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS service_categories(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,active INTEGER NOT NULL DEFAULT 1,sort_order INTEGER NOT NULL DEFAULT 0);
@@ -78,8 +77,8 @@ function createLocalStore({userDataPath}) {
    if(p==="/api/auth"&&method==="POST"){
     if(body.action==="login"){
      const pin=String(body.pin||"");if(!/^\\d{1,4}$/.test(pin))return fail(400,"Enter your PIN");
-     const e=exec("SELECT * FROM employees WHERE pin_fingerprint=? AND active=1",[fingerprint(pin)])[0];
-     if(!e||!verifyPin(pin,e.pin_hash))return fail(401,"PIN not recognized");
+     const e=exec("SELECT * FROM employees WHERE active=1").find(row=>verifyPin(pin,row.pin_hash));
+     if(!e)return fail(401,"PIN not recognized");
      const sessionToken=crypto.randomBytes(32).toString("base64url"),expires=new Date(Date.now()+12*3600000).toISOString();
      run("INSERT INTO auth_sessions VALUES(?,?,?,?,?)",[crypto.createHash("sha256").update(sessionToken).digest("hex"),e.id,expires,null,now()]);
      audit(e,"STAFF_LOGIN","employee",e.id);
@@ -109,12 +108,14 @@ function createLocalStore({userDataPath}) {
      const target=body.action==="set-my-pin"?actor.id:body.employeeId;
      if(!/^\\d{1,4}$/.test(String(body.pin||"")))return fail(400,"PIN must contain 1 to 4 digits");
      if(target!==actor.id&&!actor.is_owner&&exec("SELECT is_owner FROM employees WHERE id=?",[target])[0]?.is_owner)return fail(403,"Only the primary owner can manage the owner account");
-     const h=hashPin(body.pin);run("UPDATE employees SET pin_hash=?,pin_fingerprint=? WHERE id=?",[h,fingerprint(body.pin),target]);audit(actor,"STAFF_PIN_CHANGED","employee",target);persist();return result(200,{ok:true});
+     const h=hashPin(body.pin);if(exec("SELECT id,pin_hash FROM employees WHERE active=1 AND id<>?",[target]).some(row=>verifyPin(body.pin,row.pin_hash)))return fail(409,"That PIN is already assigned");
+     run("UPDATE employees SET pin_hash=? WHERE id=?",[h,target]);audit(actor,"STAFF_PIN_CHANGED","employee",target);persist();return result(200,{ok:true});
     }
     if(body.action==="create-employee"){
      const first=String(body.firstName||"").trim(),last=String(body.lastName||"").trim(),pin=String(body.pin||""),role=body.role;
      if(!first||!last||!["admin","cashier"].includes(role)||!/^\\d{1,4}$/.test(pin))return fail(400,"Provide names, role and a 1–4 digit PIN");
-     const eid=id();run("INSERT INTO employees(id,first_name,last_name,role,pin_hash,pin_fingerprint,permissions,created_at) VALUES(?,?,?,?,?,?,?,?)",[eid,first,last,role,hashPin(pin),fingerprint(pin),JSON.stringify(body.permissions||{}),now()]);
+     const eid=id();if(exec("SELECT id,pin_hash FROM employees WHERE active=1").some(row=>verifyPin(pin,row.pin_hash)))return fail(409,"That PIN is already assigned");
+     run("INSERT INTO employees(id,first_name,last_name,role,pin_hash,permissions,created_at) VALUES(?,?,?,?,?,?,?)",[eid,first,last,role,hashPin(pin),JSON.stringify(body.permissions||{}),now()]);
      audit(actor,"EMPLOYEE_CREATED","employee",eid);persist();return result(201,{ok:true,employee:exec("SELECT id,first_name,last_name,role,active,is_owner,permissions FROM employees WHERE id=?",[eid])[0]});
     }
     if(body.action==="update-employee"){
@@ -156,7 +157,7 @@ function createLocalStore({userDataPath}) {
     if(!perms[area])return fail(403,"You do not have access to this area");
     if(action==="open-cashier"){
      if(exec("SELECT id FROM cashier_sessions WHERE status='open'").length)return fail(409,"A cashier session is already open");
-     const sid=id();run("INSERT INTO cashier_sessions VALUES(?,?,?,?,?,?,?)",[sid,actor.id,nameOf(actor),now(),null,"open",null].slice(0,6));audit(actor,"CASHIER_SESSION_OPENED","cashier_session",sid);persist();return result(201,{ok:true,session:exec("SELECT * FROM cashier_sessions WHERE id=?",[sid])[0]});
+     const sid=id();run("INSERT INTO cashier_sessions VALUES(?,?,?,?,?,?)",[sid,actor.id,nameOf(actor),now(),null,"open"]);audit(actor,"CASHIER_SESSION_OPENED","cashier_session",sid);persist();return result(201,{ok:true,session:exec("SELECT * FROM cashier_sessions WHERE id=?",[sid])[0]});
     }
     if(action==="close-cashier"){
      const s=exec("SELECT * FROM cashier_sessions WHERE status='open' LIMIT 1")[0];if(!s||(!admin&&s.employee_id!==actor.id))return fail(409,"No cashier session you can close");
@@ -224,7 +225,7 @@ function createLocalStore({userDataPath}) {
   db=fs.existsSync(databasePath)?new SQL.Database(fs.readFileSync(databasePath)):new SQL.Database();
   db.run(schema);
   if(!exec("SELECT id FROM employees LIMIT 1").length){
-   const eid=id();run("INSERT INTO employees(id,first_name,last_name,role,is_owner,pin_hash,pin_fingerprint,active,permissions,created_at) VALUES(?,?,?,'admin',1,?,?,1,'{}',?)",[eid,"Salon","Administrator",hashPin("1"),fingerprint("1"),now()]);
+   const eid=id();run("INSERT INTO employees(id,first_name,last_name,role,is_owner,pin_hash,active,permissions,created_at) VALUES(?,?,?,'admin',1,?,1,'{}',?)",[eid,"Salon","Administrator",hashPin("1"),now()]);
    audit(null,"DEFAULT_OWNER_CREATED","employee",eid,{temporaryPin:true});
   }
   run("INSERT OR IGNORE INTO system_settings VALUES(1,?)",[JSON.stringify({stationName:"Reception",printerMode:"browser",paperWidthMm:80,receiptCopies:1,cashEnabled:true,mtnEnabled:true,airtelEnabled:true,cardEnabled:false})]);
