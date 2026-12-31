@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, session, shell, dialog } = require("electron");
 const path = require("node:path");
 const { createLocalServer, listenLocal } = require("./local-server.cjs");
 const { createLocalStore } = require("./local-store.cjs");
@@ -19,6 +19,20 @@ async function createWindow(localUrl){
 app.whenReady().then(async()=>{
  app.setAppUserModelId("com.salondestyles.desktop");
  ipcMain.handle("genesis:version",()=>app.getVersion());
+ ipcMain.handle("genesis:backup",async()=>{
+  const choice=await dialog.showSaveDialog(BrowserWindow.getFocusedWindow(),{title:"Back up Salon De Styles data",defaultPath:path.join(app.getPath("documents"),"Salon-De-Styles-Backup-"+new Date().toISOString().slice(0,10)+".sqlite"),filters:[{name:"SQLite database backup",extensions:["sqlite"]}]});
+  if(choice.canceled||!choice.filePath)return {canceled:true};
+  return localStore.backupTo(choice.filePath);
+ });
+ ipcMain.handle("genesis:restore",async()=>{
+  const choice=await dialog.showOpenDialog(BrowserWindow.getFocusedWindow(),{title:"Restore Salon De Styles backup",properties:["openFile"],filters:[{name:"SQLite database backup",extensions:["sqlite","db"]}]});
+  if(choice.canceled||!choice.filePaths?.[0])return {canceled:true};
+  const confirm=await dialog.showMessageBox(BrowserWindow.getFocusedWindow(),{type:"warning",buttons:["Cancel","Restore backup"],defaultId:0,cancelId:0,message:"Restore this backup? Current local data will be replaced.",detail:"Make a backup of the current database first. The app will reload after a successful restore."});
+  if(confirm.response!==1)return {canceled:true};
+  const restored=localStore.restoreFrom(choice.filePaths[0]);
+  BrowserWindow.getFocusedWindow()?.webContents.reload();
+  return restored;
+ });
  session.defaultSession.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
  localStore=createLocalStore({userDataPath:app.getPath("userData")});
  await localStore.init();
