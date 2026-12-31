@@ -30,7 +30,7 @@ function createLocalServer({appRoot, localStore}) {
     const headers={cookie:req.headers.cookie||"",remoteAddress:req.socket.remoteAddress||"local"};
     const out=await localStore.handle({method:req.method,url:req.url,headers,body});
     res.writeHead(out.status,{"Content-Type":"application/json; charset=utf-8",...out.headers});
-    res.end(JSON.stringify(out.body));
+    res.end(typeof out.body==="string"?out.body:JSON.stringify(out.body));
    }catch(error){res.writeHead(400,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify({ok:false,error:"Invalid request"}));}
    return;
   }
