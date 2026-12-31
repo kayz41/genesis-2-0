@@ -371,7 +371,8 @@ function createLocalStore({userDataPath}) {
      const orderIds=Array.isArray(body.orderIds)?[...new Set(body.orderIds)]:[];
      if(orderIds.length<2)return fail(400,"Select at least two unpaid orders to combine");
      const placeholders=orderIds.map(()=>"?").join(",");
-     const selected=exec("SELECT * FROM orders WHERE id IN ("+placeholders+")",orderIds);
+     const selectedRows=exec("SELECT * FROM orders WHERE id IN ("+placeholders+")",orderIds);
+     const selected=orderIds.map(orderId=>selectedRows.find(o=>o.id===orderId)).filter(Boolean);
      if(selected.length!==orderIds.length||selected.some(o=>o.status!=="pending"||o.amount_paid_ugx>0))return fail(409,"Only unpaid pending orders can be combined");
      const base=selected[0];
      if(selected.some(o=>o.cashier_session_id!==base.cashier_session_id||o.cashier_employee_id!==base.cashier_employee_id||o.customer_id!==base.customer_id))return fail(409,"Orders must belong to the same cashier session and customer");
