@@ -215,11 +215,23 @@ function createLocalStore({userDataPath}) {
      let subtotal=0,prepared=[];
      for(const line of body.items){
       if(!Number.isInteger(line.quantity)||line.quantity<1||line.quantity>100)return fail(400,"Invalid quantity");
-      const service=exec("SELECT s.*,c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.id=? AND s.active=1",[line.serviceId])[0];if(!service)return fail(400,"Selected service unavailable");
-      const price=service.prompt_for_price?line.unitPrice:service.price_ugx;if(!safeInt(price)||price<1)return fail(400,"Invalid service price");
-      const stylist=line.stylistId?exec("SELECT * FROM stylists WHERE id=? AND active=1",[line.stylistId])[0]:null;if(line.stylistId&&!stylist)return fail(400,"Selected stylist unavailable");
+      let service=null,product=null,stylist=null,price=0;
+      if(line.productId){
+       product=exec("SELECT * FROM products WHERE id=? AND active=1",[line.productId])[0];
+       if(!product||product.quantity<line.quantity)return fail(409,"Selected product is unavailable or has insufficient stock");
+       price=product.price_ugx;
+       if(line.stylistId)return fail(400,"Retail products cannot be assigned to a stylist");
+       service={id:null,name:product.name,category_name:"Retail"};
+      }else{
+       service=exec("SELECT s.*,c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.id=? AND s.active=1",[line.serviceId])[0];
+       if(!service)return fail(400,"Selected service unavailable");
+       price=service.prompt_for_price?line.unitPrice:service.price_ugx;
+       stylist=line.stylistId?exec("SELECT * FROM stylists WHERE id=? AND active=1",[line.stylistId])[0]:null;
+       if(line.stylistId&&!stylist)return fail(400,"Selected stylist unavailable");
+      }
+      if(!safeInt(price)||price<1)return fail(400,"Invalid item price");
       const total=price*line.quantity;if(!Number.isSafeInteger(total)||!Number.isSafeInteger(subtotal+total))return fail(400,"Order total exceeds supported range");
-      subtotal+=total;prepared.push({service,stylist,price,quantity:line.quantity,total});
+      subtotal+=total;prepared.push({service,product,stylist,price,quantity:line.quantity,total});
      }
      const gratuity=body.gratuity||0;if(!safeInt(gratuity))return fail(400,"Invalid gratuity");
      const oid=id(),ref="GN-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomBytes(2).toString("hex").toUpperCase(),total=subtotal+gratuity;
