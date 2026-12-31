@@ -29,6 +29,15 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
+      - name: Inspect dependency security advisories
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          npm audit --json > npm-audit.json
+          $AuditExit = $LASTEXITCODE
+          Get-Content npm-audit.json -Raw
+          Write-Host "npm audit exit code: $AuditExit"
+          exit 0
       - name: Run automated tests
         run: npm test
       - name: Check desktop JavaScript syntax
