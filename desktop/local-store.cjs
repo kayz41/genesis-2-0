@@ -36,13 +36,14 @@ CREATE TABLE IF NOT EXISTS order_items(id TEXT PRIMARY KEY,order_id TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,tendered_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL,method TEXT NOT NULL,reference TEXT,received_by_employee_id TEXT REFERENCES employees(id),received_by_name_snapshot TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS refunds(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,method TEXT NOT NULL,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS payouts(id TEXT PRIMARY KEY,amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,paid_to TEXT,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS payouts(id TEXT PRIMARY KEY,amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,paid_to TEXT,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS inventory_items(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,sku TEXT,quantity REAL NOT NULL DEFAULT 0,unit TEXT NOT NULL DEFAULT 'unit',reorder_level REAL NOT NULL DEFAULT 0,cost_ugx INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS stock_movements(id TEXT PRIMARY KEY,item_id TEXT NOT NULL REFERENCES inventory_items(id),quantity_delta REAL NOT NULL,reason TEXT NOT NULL,actor_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT,phone TEXT,email TEXT,notes TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS appointments(id TEXT PRIMARY KEY,customer_id TEXT REFERENCES customers(id),stylist_id TEXT REFERENCES stylists(id),service_id TEXT REFERENCES services(id),starts_at TEXT NOT NULL,ends_at TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'booked',notes TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cashier_movements(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES cashier_sessions(id),employee_id TEXT REFERENCES employees(id),movement_type TEXT NOT NULL CHECK(movement_type IN ('opening_float','cash_in','cash_out','closing_count')),amount_ugx INTEGER NOT NULL CHECK(amount_ugx>=0),reason TEXT NOT NULL,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS timecards(id TEXT PRIMARY KEY,employee_id TEXT NOT NULL REFERENCES employees(id),clock_in TEXT NOT NULL,clock_out TEXT,notes TEXT);
-CREATE UNIQUE INDEX IF NOT EXISTS one_open_timecard_per_employee ON timecards(employee_id) WHERE clock_out IS NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_timecard_per_employee ON timecards(employee_id) WHERE clock_out IS NULL;
 CREATE TABLE IF NOT EXISTS audit_events(id TEXT PRIMARY KEY,actor_employee_id TEXT REFERENCES employees(id),actor_name_snapshot TEXT NOT NULL,action TEXT NOT NULL,entity_type TEXT NOT NULL,entity_id TEXT,details TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS orders_created_idx ON orders(occurred_at DESC);
 CREATE INDEX IF NOT EXISTS audit_created_idx ON audit_events(created_at DESC);
@@ -169,7 +170,7 @@ function createLocalStore({userDataPath}) {
     return fail(400,"Unsupported read action");
    }
    if(p==="/api/pos"&&method==="POST"){
-    const action=body.action,area=["manage-service","manage-category"].includes(action)?"services":action==="manage-stylist"?"stylists":["open-cashier","close-cashier"].includes(action)?"cashier":["update-settings","update-system-settings"].includes(action)?"settings":action==="void-order"?"void":"orders";
+    const action=body.action,area=["manage-service","manage-category"].includes(action)?"services":action==="manage-stylist"?"stylists":action==="manage-customer"?"customers":["manage-inventory-item","stock-adjust"].includes(action)?"inventory":action==="manage-appointment"?"appointments":action==="timeclock"?"timecard":action==="create-refund"?"void":["open-cashier","close-cashier","create-payout","cash-movement"].includes(action)?"cashier":["update-settings","update-system-settings"].includes(action)?"settings":action==="void-order"?"void":"orders";
     if(!perms[area])return fail(403,"You do not have access to this area");
     if(action==="open-cashier"){
      if(exec("SELECT id FROM cashier_sessions WHERE status='open'").length)return fail(409,"A cashier session is already open");
