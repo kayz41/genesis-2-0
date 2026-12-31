@@ -1,0 +1,32 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const os=require("node:os");
+const path=require("node:path");
+const {createLocalStore}=require("../desktop/local-store.cjs");
+
+test("unpaid orders can be split and recombined with line and total integrity",async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"salon-split-combine-"));
+ const store=createLocalStore({userDataPath:dir});await store.init();
+ const login=await store.handle({method:"POST",url:"/api/auth",body:{action:"login",pin:"1"}});
+ const cookie=login.headers["Set-Cookie"].split(";")[0];
+ const call=(method,url,body={})=>store.handle({method,url,body,headers:{cookie}});
+ await call("POST","/api/pos",{action:"open-cashier"});
+ const category=await call("POST","/api/pos",{action:"manage-category",name:"Styling"});
+ const service=await call("POST","/api/pos",{action:"manage-service",name:"Blow Dry",categoryId:category.body.category.id,price:10000});
+ const order=await call("POST","/api/pos",{action:"create-order",items:[{serviceId:service.body.service.id,quantity:1},{serviceId:service.body.service.id,quantity:2}]});
+ assert.equal(order.status,201);
+ let orders=await call("GET","/api/pos?action=orders");
+ const original=orders.body.orders.find(x=>x.id===order.body.order.id);
+ const split=await call("POST","/api/pos",{action:"split-order",orderId:order.body.order.id,itemIds:[original.items[0].id]});
+ assert.equal(split.status,200);assert.equal(split.body.order.subtotal_ugx,10000);
+ orders=await call("GET","/api/pos?action=orders");
+ const remaining=orders.body.orders.find(x=>x.id===order.body.order.id);
+ assert.equal(remaining.subtotal_ugx,20000);
+ const combined=await call("POST","/api/pos",{action:"combine-orders",orderIds:[remaining.id,split.body.order.id]});
+ assert.equal(combined.status,200);assert.equal(combined.body.order.total_ugx,30000);
+ orders=await call("GET","/api/pos?action=orders");
+ assert.equal(orders.body.orders.find(x=>x.id===split.body.order.id).status,"combined");
+ assert.equal(orders.body.orders.find(x=>x.id===order.body.order.id).items.length,2);
+ fs.rmSync(dir,{recursive:true,force:true});
+});
