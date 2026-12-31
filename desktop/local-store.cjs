@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS salon_settings(singleton INTEGER PRIMARY KEY CHECK(si
 CREATE TABLE IF NOT EXISTS system_settings(singleton INTEGER PRIMARY KEY CHECK(singleton=1),settings TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cashier_sessions(id TEXT PRIMARY KEY,employee_id TEXT NOT NULL REFERENCES employees(id),employee_name_snapshot TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT,status TEXT NOT NULL CHECK(status IN ('open','closed')));
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_cashier ON cashier_sessions(status) WHERE status='open';
-CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,order_number TEXT NOT NULL UNIQUE,ticket_number TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('pending','settled','void','combined')),cashier_employee_id TEXT REFERENCES employees(id),cashier_name_snapshot TEXT NOT NULL,cashier_session_id TEXT REFERENCES cashier_sessions(id),subtotal_ugx INTEGER NOT NULL,gratuity_ugx INTEGER NOT NULL,total_ugx INTEGER NOT NULL,amount_paid_ugx INTEGER NOT NULL DEFAULT 0,balance_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL DEFAULT 0,payment_summary TEXT,payment_reference TEXT,void_reason TEXT,voided_at TEXT,occurred_at TEXT NOT NULL,created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,order_number TEXT NOT NULL UNIQUE,ticket_number TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('pending','settled','void','combined')),cashier_employee_id TEXT REFERENCES employees(id),cashier_name_snapshot TEXT NOT NULL,cashier_session_id TEXT REFERENCES cashier_sessions(id),customer_id TEXT REFERENCES customers(id),subtotal_ugx INTEGER NOT NULL,gratuity_ugx INTEGER NOT NULL,total_ugx INTEGER NOT NULL,amount_paid_ugx INTEGER NOT NULL DEFAULT 0,balance_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL DEFAULT 0,payment_summary TEXT,payment_reference TEXT,void_reason TEXT,voided_at TEXT,occurred_at TEXT NOT NULL,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS order_items(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),service_id TEXT REFERENCES services(id),service_name_snapshot TEXT NOT NULL,category_name_snapshot TEXT,unit_price_ugx INTEGER NOT NULL,quantity INTEGER NOT NULL,line_total_ugx INTEGER NOT NULL,stylist_id TEXT REFERENCES stylists(id),stylist_name_snapshot TEXT);
 CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,tendered_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL,method TEXT NOT NULL,reference TEXT,received_by_employee_id TEXT REFERENCES employees(id),received_by_name_snapshot TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS refunds(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,method TEXT NOT NULL,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
@@ -152,7 +152,8 @@ function createLocalStore({userDataPath}) {
      const cashierSession=exec("SELECT id,employee_id,employee_name_snapshot,started_at FROM cashier_sessions WHERE status='open' LIMIT 1")[0]||null;
      const salon=exec("SELECT salon_name,address,city,region,phone_number FROM salon_settings WHERE singleton=1")[0]||null;
      const system=exec("SELECT settings FROM system_settings WHERE singleton=1")[0];
-     return result(200,{ok:true,services,stylists,categories,cashierSession,settings:salon,systemSettings:system?JSON.parse(system.settings):null});
+     const customers=exec("SELECT id,first_name,last_name,phone FROM customers ORDER BY last_name,first_name LIMIT 1000");
+     return result(200,{ok:true,services,stylists,categories,customers,cashierSession,settings:salon,systemSettings:system?JSON.parse(system.settings):null});
     }
     if(action==="orders"){
      const orders=exec("SELECT * FROM orders WHERE (?=1 OR cashier_employee_id=?) ORDER BY occurred_at DESC LIMIT ?",[admin?1:0,actor.id,Math.min(200,Math.max(1,Number(u.searchParams.get("limit"))||50))]);
@@ -219,7 +220,7 @@ function createLocalStore({userDataPath}) {
      }
      const gratuity=body.gratuity||0;if(!safeInt(gratuity))return fail(400,"Invalid gratuity");
      const oid=id(),ref="GN-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomBytes(2).toString("hex").toUpperCase(),total=subtotal+gratuity;
-     run("INSERT INTO orders(id,order_number,ticket_number,status,cashier_employee_id,cashier_name_snapshot,cashier_session_id,subtotal_ugx,gratuity_ugx,total_ugx,balance_ugx,payment_reference,occurred_at,created_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?,?,?)",[oid,ref,ref,actor.id,nameOf(actor),s.id,subtotal,gratuity,total,total,body.paymentReference||null,now(),now()]);
+     run("INSERT INTO orders(id,order_number,ticket_number,status,cashier_employee_id,cashier_name_snapshot,cashier_session_id,customer_id,subtotal_ugx,gratuity_ugx,total_ugx,balance_ugx,payment_reference,occurred_at,created_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?,?,?,?)",[oid,ref,ref,actor.id,nameOf(actor),s.id,body.customerId||null,subtotal,gratuity,total,total,body.paymentReference||null,now(),now()]);
      for(const l of prepared){
       const lineId=id();
       run("INSERT INTO order_items VALUES(?,?,?,?,?,?,?,?,?,?)",[lineId,oid,l.service.id,l.service.name,l.service.category_name,l.price,l.quantity,l.total,l.stylist?.id||null,l.stylist?.display_name||null]);
@@ -357,6 +358,7 @@ function createLocalStore({userDataPath}) {
   const hasColumn=(table,column)=>exec("PRAGMA table_info("+table+")").some(row=>row.name===column);
   if(!hasColumn("employees","must_change_pin"))run("ALTER TABLE employees ADD COLUMN must_change_pin INTEGER NOT NULL DEFAULT 0");
   if(!hasColumn("payouts","session_id"))run("ALTER TABLE payouts ADD COLUMN session_id TEXT REFERENCES cashier_sessions(id)");
+  if(!hasColumn("orders","customer_id"))run("ALTER TABLE orders ADD COLUMN customer_id TEXT REFERENCES customers(id)");
   if(!exec("SELECT id FROM employees LIMIT 1").length){
    const eid=id();run("INSERT INTO employees(id,first_name,last_name,role,is_owner,must_change_pin,pin_hash,active,permissions,created_at) VALUES(?,?,?,'admin',1,1,?,1,'{}',?)",[eid,"Salon","Administrator",hashPin("1"),now()]);
    audit(null,"DEFAULT_OWNER_CREATED","employee",eid,{temporaryPin:true});
