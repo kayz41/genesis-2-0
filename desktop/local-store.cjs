@@ -281,6 +281,7 @@ function createLocalStore({userDataPath}) {
      sums.net_collected_ugx=Number(sums.collected_ugx||0)-refundsUgx;sums.refunds_ugx=refundsUgx;sums.payouts_ugx=payoutsUgx;
      return result(200,{ok:true,today:sums,paymentMethods,refundsUgx,payoutsUgx});
     }
+    if(action==="gift-cards"){if(!admin)return fail(403,"Administrator access required");return result(200,{ok:true,giftCards:exec("SELECT id,code_last4,initial_balance_ugx,balance_ugx,status,created_at,updated_at FROM gift_cards ORDER BY created_at DESC LIMIT 500")});}
     if(action==="customers")return result(200,{ok:true,customers:exec("SELECT c.*,COUNT(CASE WHEN o.status='settled' THEN 1 END) AS visit_count,MAX(CASE WHEN o.status='settled' THEN o.occurred_at END) AS last_visit,COALESCE(SUM(CASE WHEN o.status='settled' THEN o.total_ugx ELSE 0 END),0) AS total_spend FROM customers c LEFT JOIN orders o ON o.customer_id=c.id GROUP BY c.id ORDER BY c.last_name,c.first_name LIMIT 1000")});
     if(action==="inventory")return result(200,{ok:true,items:exec("SELECT * FROM inventory_items WHERE active=1 ORDER BY name"),products:exec("SELECT * FROM products WHERE active=1 ORDER BY name"),movements:exec("SELECT m.*,i.name AS item_name FROM stock_movements m JOIN inventory_items i ON i.id=m.item_id ORDER BY m.created_at DESC LIMIT 200"),productMovements:exec("SELECT m.*,p.name AS product_name FROM product_stock_movements m JOIN products p ON p.id=m.product_id ORDER BY m.created_at DESC LIMIT 200")});
     if(action==="appointments")return result(200,{ok:true,appointments:exec("SELECT a.*,c.first_name||' '||COALESCE(c.last_name,'') AS customer_name,s.display_name AS stylist_name,v.name AS service_name FROM appointments a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN stylists s ON s.id=a.stylist_id LEFT JOIN services v ON v.id=a.service_id WHERE a.status<>'cancelled' ORDER BY a.starts_at LIMIT 1000")});
@@ -425,6 +426,23 @@ function createLocalStore({userDataPath}) {
     if(action==="update-system-settings"){
      const settings={stationName:body.stationName||"Reception",printerMode:"browser",paperWidthMm:body.paperWidthMm||80,receiptCopies:body.receiptCopies||1,cashEnabled:body.cashEnabled!==false,mtnEnabled:body.mtnEnabled!==false,airtelEnabled:body.airtelEnabled!==false,cardEnabled:!!body.cardEnabled,mobileMoneyStatus:"manual_recording_only"};
      run("INSERT OR REPLACE INTO system_settings VALUES(1,?)",[JSON.stringify(settings)]);persist();return result(200,{ok:true,settings});
+    }
+    if(action==="issue-gift-card"){
+     if(!admin)return fail(403,"Administrator access required");
+     const amount=body.amountUgx;
+     if(!safeInt(amount)||amount<1000||amount>100000000)return fail(400,"Gift-card value must be between UGX 1,000 and UGX 100,000,000");
+     const code="SDS-"+crypto.randomBytes(10).toString("hex").toUpperCase(),cardId=id(),created=now();
+     run("INSERT INTO gift_cards VALUES(?,?,?,?,?,'active',?,?,?)",[cardId,crypto.createHash("sha256").update(code).digest("hex"),code.slice(-4),amount,amount,actor.id,created,created]);
+     audit(actor,"GIFT_CARD_ISSUED","gift_card",cardId,{initialBalanceUgx:amount,codeLast4:code.slice(-4)});persist();
+     return result(201,{ok:true,giftCard:{id:cardId,code,codeLast4:code.slice(-4),initialBalanceUgx:amount,balanceUgx:amount,status:"active"},notice:"Store this code securely; it is shown only once."});
+    }
+    if(action==="disable-gift-card"){
+     if(!admin)return fail(403,"Administrator access required");
+     const card=exec("SELECT * FROM gift_cards WHERE id=?",[body.giftCardId])[0];
+     if(!card)return fail(404,"Gift card not found");
+     if(card.balance_ugx!==card.initial_balance_ugx)return fail(409,"A gift card with transactions cannot be disabled");
+     run("UPDATE gift_cards SET status='disabled',updated_at=? WHERE id=?",[now(),card.id]);
+     audit(actor,"GIFT_CARD_DISABLED","gift_card",card.id,{codeLast4:card.code_last4});persist();return result(200,{ok:true});
     }
     if(action==="create-refund"){
      if(!perms.void)return fail(403,"Refund permission required");
