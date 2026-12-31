@@ -1,44 +1,63 @@
-name: Windows desktop build
+name: Salon De Styles Windows release
 
 on:
   push:
     branches:
-      - desktop/electron-shell
-  pull_request:
-    branches:
-      - main
-      - desktop/electron-shell
+      - desktop/salon-de-styles-firebird-migration
+    paths:
+      - "desktop/**"
+      - "db/**"
+      - "api/**"
+      - "*.html"
+      - "*.js"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/windows-desktop.yml"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   test-and-package:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-
       - name: Install dependencies
         run: npm install --no-audit --no-fund
-
       - name: Run automated tests
         run: npm test
-
       - name: Build Windows NSIS installer
         run: npm run desktop:dist:win
-
-      - name: Upload Windows installer
+      - name: Upload short-lived build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: project-genesis-windows-installer
+          name: salon-de-styles-windows-installer
           path: release/*.exe
           if-no-files-found: error
           retention-days: 14
+      - name: Publish or update the permanent GitHub download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: salon-de-styles-latest
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installer = Get-ChildItem "release/*.exe" | Select-Object -First 1
+          if (-not $installer) { throw "Windows installer was not produced." }
+          gh release view $env:RELEASE_TAG --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:RELEASE_TAG $installer.FullName --repo "${{ github.repository }}" --title "Salon De Styles - Latest Windows installer" --notes "Stable download location. Updated automatically after each successful desktop build." --latest
+            if ($LASTEXITCODE -ne 0) { throw "Could not create the GitHub release." }
+          } else {
+            gh release upload $env:RELEASE_TAG $installer.FullName --repo "${{ github.repository }}" --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Could not update the GitHub installer asset." }
+            gh release edit $env:RELEASE_TAG --repo "${{ github.repository }}" --latest
+            if ($LASTEXITCODE -ne 0) { throw "Could not mark the installer release as latest." }
+          }
