@@ -9,6 +9,10 @@ function createLocalServer({appRoot, localStore}) {
  return http.createServer(async(req,res)=>{
   const requestUrl=new URL(req.url||"/","http://127.0.0.1");
   const pathname=decodeURIComponent(requestUrl.pathname);
+  const boundPort=server.address()?.port;
+  const expectedHost="127.0.0.1:"+boundPort;
+  const expectedOrigin="http://"+expectedHost;
+  if(req.headers.host!==expectedHost||(req.headers.origin&&req.headers.origin!==expectedOrigin)){res.writeHead(403).end("Forbidden");return;}
   res.setHeader("X-Content-Type-Options","nosniff");
   res.setHeader("Referrer-Policy","strict-origin-when-cross-origin");
   res.setHeader("Cross-Origin-Resource-Policy","same-origin");
