@@ -30,8 +30,8 @@ function createLocalServer({appRoot, localStore}) {
    return;
   }
   if(!["GET","HEAD"].includes(req.method||"GET")){res.writeHead(405).end("Method not allowed");return;}
-  const relative=pathname==="/"?"pos.html":pathname.replace(/^\\/+/, "");
-  if(relative.split(/[\\\\/]/).some(part=>!part||part==="."||part==="..")){res.writeHead(400).end("Invalid path");return;}
+  const relative=pathname==="/"?"pos.html":pathname.slice(1);
+  if(relative.split("/").some(part=>!part||part==="."||part==="..") || relative.includes(String.fromCharCode(92))){res.writeHead(400).end("Invalid path");return;}
   const filePath=path.resolve(root,relative);
   if(!filePath.startsWith(root+path.sep)){res.writeHead(403).end("Forbidden");return;}
   const extension=path.extname(filePath).toLowerCase();
