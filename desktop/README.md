@@ -69,3 +69,8 @@ npm run desktop:dist:win
 ```
 
 The Windows installer is written to `release\`. Keep the previous installer until the replacement is installed and verified.
+
+
+## Approved interface and Windows installer icon
+
+The desktop reception interface uses the approved soft salon-plum palette while retaining the existing ZeusPOS-inspired menu geometry and workflow placement. The Windows icon asset includes a 256px image so electron-builder can package it. The current icon is a plum Salon De Styles monogram; replace it with the salon's supplied final logo artwork if a different master logo is required.
