@@ -56,6 +56,7 @@ CREATE INDEX IF NOT EXISTS audit_created_idx ON audit_events(created_at DESC);
 
 function createLocalStore({userDataPath}) {
  let db, databasePath, SQLCtor;
+ const loginAttempts=new Map();
  const persist=()=>{
   const bytes=db.export(),tmp=databasePath+".tmp";
   fs.writeFileSync(tmp,Buffer.from(bytes));fs.renameSync(tmp,databasePath);
@@ -94,9 +95,12 @@ function createLocalStore({userDataPath}) {
    if(p==="/api/payment-status"&&method==="GET")return result(200,{ok:true,providers:{cash:"manual",mtn:"manual",airtel:"manual",card:"disabled"}});
    if(p==="/api/auth"&&method==="POST"){
     if(body.action==="login"){
-     const pin=String(body.pin||"");if(!/^\d{1,4}$/.test(pin))return fail(400,"Enter your PIN");
+     const key=headers.remoteAddress||"local",attempt=loginAttempts.get(key)||{count:0,lockedUntil:0};
+     if(attempt.lockedUntil>Date.now())return fail(429,"Too many incorrect PIN attempts. Wait one minute and try again.");
+     const pin=String(body.pin||"");if(!/^\\d{1,4}$/.test(pin))return fail(400,"Enter your PIN");
      const e=exec("SELECT * FROM employees WHERE active=1").find(row=>verifyPin(pin,row.pin_hash));
-     if(!e)return fail(401,"PIN not recognized");
+     if(!e){attempt.count++;if(attempt.count>=5){attempt.count=0;attempt.lockedUntil=Date.now()+60000;}loginAttempts.set(key,attempt);return fail(401,"PIN not recognized");}
+     loginAttempts.delete(key);
      const sessionToken=crypto.randomBytes(32).toString("base64url"),expires=new Date(Date.now()+12*3600000).toISOString();
      run("INSERT INTO auth_sessions VALUES(?,?,?,?,?)",[crypto.createHash("sha256").update(sessionToken).digest("hex"),e.id,expires,null,now()]);
      audit(e,"STAFF_LOGIN","employee",e.id);
