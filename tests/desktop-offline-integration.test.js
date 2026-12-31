@@ -60,6 +60,19 @@ test("Electron local API completes owner login and an offline sale without a hos
     assert.equal(orders.status, 200);
     assert.equal(orders.body.orders.length, 1);
     assert.equal(orders.body.orders[0].status, "settled");
+
+    const dashboard = await request("GET", "/api/owner-dashboard?period=today", undefined, cookie);
+    assert.equal(dashboard.status, 200);
+    assert.equal(dashboard.body.summary.orderCount, 1);
+    assert.equal(dashboard.body.summary.grossSales, 25000);
+    assert.equal(dashboard.body.payments[0].method, "Cash");
+
+    const csvResponse = await fetch(origin + "/api/owner-dashboard?period=today&export=csv", {
+      headers: { Cookie: cookie, Accept: "text/csv" }
+    });
+    assert.equal(csvResponse.status, 200);
+    assert.match(csvResponse.headers.get("content-type"), /text\\/csv/);
+    assert.match(await csvResponse.text(), /Order number/);
   } finally {
     server.closeAllConnections?.();
     await new Promise(resolve => server.close(resolve));
