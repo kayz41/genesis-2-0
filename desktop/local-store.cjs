@@ -21,7 +21,7 @@ const verifyPin = (pin,encoded) => {
 };
 const schema = `
 PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS employees(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('cashier','admin')),is_owner INTEGER NOT NULL DEFAULT 0,pin_hash TEXT,active INTEGER NOT NULL DEFAULT 1,permissions TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS employees(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('cashier','admin')),is_owner INTEGER NOT NULL DEFAULT 0,must_change_pin INTEGER NOT NULL DEFAULT 0,pin_hash TEXT,active INTEGER NOT NULL DEFAULT 1,permissions TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_owner ON employees(is_owner) WHERE is_owner=1 AND active=1;
 CREATE TABLE IF NOT EXISTS auth_sessions(token_hash TEXT PRIMARY KEY,employee_id TEXT NOT NULL REFERENCES employees(id),expires_at TEXT NOT NULL,revoked_at TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS service_categories(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,active INTEGER NOT NULL DEFAULT 1,sort_order INTEGER NOT NULL DEFAULT 0);
@@ -90,7 +90,7 @@ function createLocalStore({userDataPath}) {
      run("INSERT INTO auth_sessions VALUES(?,?,?,?,?)",[crypto.createHash("sha256").update(sessionToken).digest("hex"),e.id,expires,null,now()]);
      audit(e,"STAFF_LOGIN","employee",e.id);
      persist();
-     return result(200,{ok:true,employee:{id:e.id,firstName:e.first_name,lastName:e.last_name,role:e.role,isOwner:!!e.is_owner}},{ "Set-Cookie":"genesis_session="+encodeURIComponent(sessionToken)+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200" });
+     return result(200,{ok:true,employee:{id:e.id,firstName:e.first_name,lastName:e.last_name,role:e.role,isOwner:!!e.is_owner,mustChangePin:!!e.must_change_pin}},{ "Set-Cookie":"genesis_session="+encodeURIComponent(sessionToken)+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200" });
     }
     if(body.action==="logout"){
      if(token)run("UPDATE auth_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL",[now(),crypto.createHash("sha256").update(token).digest("hex")]);
@@ -100,7 +100,7 @@ function createLocalStore({userDataPath}) {
    }
    if(p==="/api/auth"&&method==="GET"){
     if(!actor)return fail(401,"Sign-in required");
-    return result(200,{ok:true,employee:{id:actor.id,firstName:actor.first_name,lastName:actor.last_name,role:actor.role,isOwner:!!actor.is_owner}});
+    return result(200,{ok:true,employee:{id:actor.id,firstName:actor.first_name,lastName:actor.last_name,role:actor.role,isOwner:!!actor.is_owner,mustChangePin:!!actor.must_change_pin}});
    }
    if(!actor)return fail(401,"Sign-in required");
    const perms=permissions(actor),admin=!!actor.is_owner||actor.role==="admin";
@@ -117,7 +117,7 @@ function createLocalStore({userDataPath}) {
      const targetRow=exec("SELECT * FROM employees WHERE id=?",[target])[0];if(!targetRow)return fail(404,"Employee not found");
      if(target!==actor.id&&targetRow.is_owner&&!actor.is_owner)return fail(403,"Only the primary owner can manage the owner account");
      if(exec("SELECT id,pin_hash FROM employees WHERE active=1 AND id<>?",[target]).some(row=>verifyPin(body.pin,row.pin_hash)))return fail(409,"That PIN is already assigned");
-     run("UPDATE employees SET pin_hash=? WHERE id=?",[hashPin(body.pin),target]);audit(actor,"STAFF_PIN_CHANGED","employee",target);persist();return result(200,{ok:true});
+     run("UPDATE employees SET pin_hash=?,must_change_pin=CASE WHEN id=? THEN 0 ELSE must_change_pin END WHERE id=?",[hashPin(body.pin),target,target]);audit(actor,"STAFF_PIN_CHANGED","employee",target);persist();return result(200,{ok:true});
     }
     if(body.action==="revoke-pin"){
      const target=exec("SELECT * FROM employees WHERE id=?",[body.employeeId])[0];if(!target)return fail(404,"Employee not found");
@@ -355,7 +355,7 @@ function createLocalStore({userDataPath}) {
   db=fs.existsSync(databasePath)?new SQL.Database(fs.readFileSync(databasePath)):new SQL.Database();
   db.run(schema);
   if(!exec("SELECT id FROM employees LIMIT 1").length){
-   const eid=id();run("INSERT INTO employees(id,first_name,last_name,role,is_owner,pin_hash,active,permissions,created_at) VALUES(?,?,?,'admin',1,?,1,'{}',?)",[eid,"Salon","Administrator",hashPin("1"),now()]);
+   const eid=id();run("INSERT INTO employees(id,first_name,last_name,role,is_owner,must_change_pin,pin_hash,active,permissions,created_at) VALUES(?,?,?,'admin',1,1,?,1,'{}',?)",[eid,"Salon","Administrator",hashPin("1"),now()]);
    audit(null,"DEFAULT_OWNER_CREATED","employee",eid,{temporaryPin:true});
   }
   run("INSERT OR IGNORE INTO system_settings VALUES(1,?)",[JSON.stringify({stationName:"Reception",printerMode:"browser",paperWidthMm:80,receiptCopies:1,cashEnabled:true,mtnEnabled:true,airtelEnabled:true,cardEnabled:false})]);
