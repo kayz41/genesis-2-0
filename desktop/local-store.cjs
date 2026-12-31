@@ -1,0 +1,236 @@
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const initSqlJs = require("sql.js");
+
+const AREAS = ["backoffice","reports","cashier","orders","services","stylists","employees","settings","audit","void","inventory","customers","appointments"];
+const METHODS = ["Cash","MTN Mobile Money","Airtel Money","Card","Cheque","Gift Card"];
+const now = () => new Date().toISOString();
+const id = () => crypto.randomUUID();
+const nameOf = e => [e.first_name,e.last_name].filter(Boolean).join(" ");
+const safeInt = n => Number.isSafeInteger(n) && n >= 0;
+const hashPin = (pin,salt=crypto.randomBytes(16)) => {
+ const hash=crypto.scryptSync(String(pin),salt,64,{N:16384,r:8,p:1,maxmem:64*1024*1024});
+ return salt.toString("base64url")+"$"+hash.toString("base64url");
+};
+const verifyPin = (pin,encoded) => {
+ try { const [s,h]=String(encoded).split("$"); const expected=Buffer.from(h,"base64url");
+  const actual=crypto.scryptSync(String(pin),Buffer.from(s,"base64url"),expected.length,{N:16384,r:8,p:1,maxmem:64*1024*1024});
+  return actual.length===expected.length&&crypto.timingSafeEqual(actual,expected);
+ } catch { return false; }
+};
+const fingerprint = pin => crypto.createHash("sha256").update("salon-de-styles-local-pin-v1:"+String(pin)).digest("hex");
+const schema = `
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS employees(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('cashier','admin')),is_owner INTEGER NOT NULL DEFAULT 0,pin_hash TEXT NOT NULL,pin_fingerprint TEXT NOT NULL UNIQUE,active INTEGER NOT NULL DEFAULT 1,permissions TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_owner ON employees(is_owner) WHERE is_owner=1 AND active=1;
+CREATE TABLE IF NOT EXISTS auth_sessions(token_hash TEXT PRIMARY KEY,employee_id TEXT NOT NULL REFERENCES employees(id),expires_at TEXT NOT NULL,revoked_at TEXT,created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS service_categories(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,active INTEGER NOT NULL DEFAULT 1,sort_order INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS services(id TEXT PRIMARY KEY,category_id TEXT REFERENCES service_categories(id),name TEXT NOT NULL UNIQUE,price_ugx INTEGER NOT NULL CHECK(price_ugx>=0),prompt_for_price INTEGER NOT NULL DEFAULT 0,prompt_for_quantity INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS stylists(id TEXT PRIMARY KEY,display_name TEXT NOT NULL UNIQUE,active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS salon_settings(singleton INTEGER PRIMARY KEY CHECK(singleton=1),salon_name TEXT NOT NULL,address TEXT,city TEXT,region TEXT,phone_number TEXT);
+CREATE TABLE IF NOT EXISTS system_settings(singleton INTEGER PRIMARY KEY CHECK(singleton=1),settings TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS cashier_sessions(id TEXT PRIMARY KEY,employee_id TEXT NOT NULL REFERENCES employees(id),employee_name_snapshot TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT,status TEXT NOT NULL CHECK(status IN ('open','closed')));
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_cashier ON cashier_sessions(status) WHERE status='open';
+CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,order_number TEXT NOT NULL UNIQUE,ticket_number TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('pending','settled','void','combined')),cashier_employee_id TEXT REFERENCES employees(id),cashier_name_snapshot TEXT NOT NULL,cashier_session_id TEXT REFERENCES cashier_sessions(id),subtotal_ugx INTEGER NOT NULL,gratuity_ugx INTEGER NOT NULL,total_ugx INTEGER NOT NULL,amount_paid_ugx INTEGER NOT NULL DEFAULT 0,balance_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL DEFAULT 0,payment_summary TEXT,payment_reference TEXT,void_reason TEXT,voided_at TEXT,occurred_at TEXT NOT NULL,created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS order_items(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),service_id TEXT REFERENCES services(id),service_name_snapshot TEXT NOT NULL,category_name_snapshot TEXT,unit_price_ugx INTEGER NOT NULL,quantity INTEGER NOT NULL,line_total_ugx INTEGER NOT NULL,stylist_id TEXT REFERENCES stylists(id),stylist_name_snapshot TEXT);
+CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,tendered_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL,method TEXT NOT NULL,reference TEXT,received_by_employee_id TEXT REFERENCES employees(id),received_by_name_snapshot TEXT,created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS refunds(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,method TEXT NOT NULL,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS payouts(id TEXT PRIMARY KEY,amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,paid_to TEXT,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS inventory_items(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,sku TEXT,quantity REAL NOT NULL DEFAULT 0,unit TEXT NOT NULL DEFAULT 'unit',reorder_level REAL NOT NULL DEFAULT 0,cost_ugx INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS stock_movements(id TEXT PRIMARY KEY,item_id TEXT NOT NULL REFERENCES inventory_items(id),quantity_delta REAL NOT NULL,reason TEXT NOT NULL,actor_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT,phone TEXT,email TEXT,notes TEXT,created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS appointments(id TEXT PRIMARY KEY,customer_id TEXT REFERENCES customers(id),stylist_id TEXT REFERENCES stylists(id),service_id TEXT REFERENCES services(id),starts_at TEXT NOT NULL,ends_at TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'booked',notes TEXT,created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS audit_events(id TEXT PRIMARY KEY,actor_employee_id TEXT REFERENCES employees(id),actor_name_snapshot TEXT NOT NULL,action TEXT NOT NULL,entity_type TEXT NOT NULL,entity_id TEXT,details TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS orders_created_idx ON orders(occurred_at DESC);
+CREATE INDEX IF NOT EXISTS audit_created_idx ON audit_events(created_at DESC);
+`;
+
+function createLocalStore({userDataPath}) {
+ let db, databasePath;
+ const persist=()=>{
+  const bytes=db.export(),tmp=databasePath+".tmp";
+  fs.writeFileSync(tmp,Buffer.from(bytes));fs.renameSync(tmp,databasePath);
+ };
+ const exec=(sql,params=[])=>{const s=db.prepare(sql);try{s.bind(params);const rows=[];while(s.step())rows.push(s.getAsObject());return rows;}finally{s.free();}};
+ const run=(sql,params=[])=>{db.run(sql,params);};
+ const audit=(actor,action,type,entityId,details={})=>run("INSERT INTO audit_events VALUES(?,?,?,?,?,?,?,?)",[id(),actor?.id||null,actor?nameOf(actor):"System",action,type,entityId||null,JSON.stringify(details),now()]);
+ const actorFor=token=>{
+  if(!token)return null;
+  const rows=exec("SELECT e.* FROM auth_sessions s JOIN employees e ON e.id=s.employee_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND e.active=1",[crypto.createHash("sha256").update(token).digest("hex"),now()]);
+  return rows[0]||null;
+ };
+ const permissions=e=>{
+  if(!e)return {};
+  if(e.is_owner||e.role==="admin")return Object.fromEntries(AREAS.map(a=>[a,true]));
+  let p={};try{p=JSON.parse(e.permissions||"{}")}catch{}
+  return Object.fromEntries(AREAS.map(a=>[a,p[a]===true]));
+ };
+ const result=(status,body,headers={})=>({status,body,headers});
+ const fail=(status,error)=>result(status,{ok:false,error});
+ const handle=async ({method,url,headers={},body={}})=>{
+  const u=new URL(url,"http://127.0.0.1"),p=u.pathname,action=u.searchParams.get("action")||"bootstrap";
+  const cookie=String(headers.cookie||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("genesis_session="));
+  const token=cookie?decodeURIComponent(cookie.slice("genesis_session=".length)):"";
+  let actor=actorFor(token);
+  try{
+   if(p==="/api/health")return result(200,{ok:true,mode:"local",database:"ready"});
+   if(p==="/api/auth"&&method==="POST"){
+    if(body.action==="login"){
+     const pin=String(body.pin||"");if(!/^\\d{1,4}$/.test(pin))return fail(400,"Enter your PIN");
+     const e=exec("SELECT * FROM employees WHERE pin_fingerprint=? AND active=1",[fingerprint(pin)])[0];
+     if(!e||!verifyPin(pin,e.pin_hash))return fail(401,"PIN not recognized");
+     const sessionToken=crypto.randomBytes(32).toString("base64url"),expires=new Date(Date.now()+12*3600000).toISOString();
+     run("INSERT INTO auth_sessions VALUES(?,?,?,?,?)",[crypto.createHash("sha256").update(sessionToken).digest("hex"),e.id,expires,null,now()]);
+     audit(e,"STAFF_LOGIN","employee",e.id);
+     persist();
+     return result(200,{ok:true,employee:{id:e.id,firstName:e.first_name,lastName:e.last_name,role:e.role,isOwner:!!e.is_owner}},{ "Set-Cookie":"genesis_session="+encodeURIComponent(sessionToken)+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200" });
+    }
+    if(body.action==="logout"){
+     if(token)run("UPDATE auth_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL",[now(),crypto.createHash("sha256").update(token).digest("hex")]);
+     persist();return result(200,{ok:true},{"Set-Cookie":"genesis_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"});
+    }
+    return fail(400,"Unsupported authentication action");
+   }
+   if(p==="/api/auth"&&method==="GET"){
+    if(!actor)return fail(401,"Sign-in required");
+    return result(200,{ok:true,employee:{id:actor.id,firstName:actor.first_name,lastName:actor.last_name,role:actor.role,isOwner:!!actor.is_owner}});
+   }
+   if(!actor)return fail(401,"Sign-in required");
+   const perms=permissions(actor),admin=!!actor.is_owner||actor.role==="admin";
+   if(p==="/api/access"&&method==="GET")return result(200,{ok:true,permissions:perms,areas:AREAS,employee:{id:actor.id,firstName:actor.first_name,lastName:actor.last_name,role:actor.role,isOwner:!!actor.is_owner}});
+   if(p==="/api/owner"&&method==="GET"){
+    if(!admin)return fail(403,"Administrator access required");
+    return result(200,{ok:true,areas:AREAS,employees:exec("SELECT id,first_name,last_name,role,active,is_owner,(pin_hash IS NOT NULL) AS has_pin,permissions,created_at FROM employees ORDER BY is_owner DESC,created_at")});
+   }
+   if(p==="/api/owner"&&method==="POST"){
+    if(!admin)return fail(403,"Administrator access required");
+    if(body.action==="set-my-pin"||body.action==="set-pin"){
+     const target=body.action==="set-my-pin"?actor.id:body.employeeId;
+     if(!/^\\d{1,4}$/.test(String(body.pin||"")))return fail(400,"PIN must contain 1 to 4 digits");
+     if(target!==actor.id&&!actor.is_owner&&exec("SELECT is_owner FROM employees WHERE id=?",[target])[0]?.is_owner)return fail(403,"Only the primary owner can manage the owner account");
+     const h=hashPin(body.pin);run("UPDATE employees SET pin_hash=?,pin_fingerprint=? WHERE id=?",[h,fingerprint(body.pin),target]);audit(actor,"STAFF_PIN_CHANGED","employee",target);persist();return result(200,{ok:true});
+    }
+    if(body.action==="create-employee"){
+     const first=String(body.firstName||"").trim(),last=String(body.lastName||"").trim(),pin=String(body.pin||""),role=body.role;
+     if(!first||!last||!["admin","cashier"].includes(role)||!/^\\d{1,4}$/.test(pin))return fail(400,"Provide names, role and a 1–4 digit PIN");
+     const eid=id();run("INSERT INTO employees(id,first_name,last_name,role,pin_hash,pin_fingerprint,permissions,created_at) VALUES(?,?,?,?,?,?,?,?)",[eid,first,last,role,hashPin(pin),fingerprint(pin),JSON.stringify(body.permissions||{}),now()]);
+     audit(actor,"EMPLOYEE_CREATED","employee",eid);persist();return result(201,{ok:true,employee:exec("SELECT id,first_name,last_name,role,active,is_owner,permissions FROM employees WHERE id=?",[eid])[0]});
+    }
+    if(body.action==="update-employee"){
+     const target=body.employeeId;if(!target||target===actor.id)return fail(400,"Cannot edit your own role here");
+     const existing=exec("SELECT * FROM employees WHERE id=?",[target])[0];if(!existing)return fail(404,"Employee not found");
+     run("UPDATE employees SET role=?,active=?,permissions=? WHERE id=?",[body.role||existing.role,body.active===undefined?existing.active:(body.active?1:0),JSON.stringify(body.permissions??JSON.parse(existing.permissions||"{}")),target]);
+     if(body.active===false)run("UPDATE auth_sessions SET revoked_at=? WHERE employee_id=? AND revoked_at IS NULL",[now(),target]);
+     audit(actor,"EMPLOYEE_UPDATED","employee",target);persist();return result(200,{ok:true});
+    }
+    return fail(400,"Unsupported staff administration action");
+   }
+   if(p==="/api/pos"&&method==="GET"){
+    const area=action==="reports"?"reports":action==="audit"?"audit":action==="cashier-summary"?"cashier":action==="services"?"services":action==="stylists"?"stylists":"orders";
+    if(!perms[area])return fail(403,"You do not have access to this area");
+    if(action==="bootstrap"||action==="services"){
+     const services=exec("SELECT s.id,s.name,s.price_ugx,s.prompt_for_price,s.prompt_for_quantity,s.category_id,c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.active=1 ORDER BY c.sort_order,c.name,s.name");
+     const stylists=exec("SELECT id,display_name FROM stylists WHERE active=1 ORDER BY display_name");
+     const categories=exec("SELECT id,name,sort_order FROM service_categories WHERE active=1 ORDER BY sort_order,name");
+     const cashierSession=exec("SELECT id,employee_id,employee_name_snapshot,started_at FROM cashier_sessions WHERE status='open' LIMIT 1")[0]||null;
+     const salon=exec("SELECT salon_name,address,city,region,phone_number FROM salon_settings WHERE singleton=1")[0]||null;
+     const system=exec("SELECT settings FROM system_settings WHERE singleton=1")[0];
+     return result(200,{ok:true,services,stylists,categories,cashierSession,settings:salon,systemSettings:system?JSON.parse(system.settings):null});
+    }
+    if(action==="orders"){
+     const orders=exec("SELECT * FROM orders WHERE (?=1 OR cashier_employee_id=?) ORDER BY occurred_at DESC LIMIT ?",[admin?1:0,actor.id,Math.min(200,Math.max(1,Number(u.searchParams.get("limit"))||50))]);
+     return result(200,{ok:true,orders:orders.map(o=>({...o,items:exec("SELECT id,service_name_snapshot AS service,quantity,line_total_ugx AS lineTotal,stylist_name_snapshot AS stylist FROM order_items WHERE order_id=?",[o.id])}))});
+    }
+    if(action==="reports"){
+     const today=now().slice(0,10);
+     const sums=exec("SELECT COUNT(*) AS order_count,SUM(CASE WHEN status='settled' THEN 1 ELSE 0 END) AS paid_order_count,SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending_order_count,COALESCE(SUM(CASE WHEN status NOT IN ('void','combined') THEN total_ugx ELSE 0 END),0) AS sales_ugx,COALESCE(SUM(amount_paid_ugx),0) AS collected_ugx,COALESCE(SUM(balance_ugx),0) AS outstanding_ugx FROM orders WHERE substr(occurred_at,1,10)=? AND (?=1 OR cashier_employee_id=?)",[today,admin?1:0,actor.id])[0];
+     const paymentMethods=exec("SELECT method,SUM(amount_ugx) AS amount_ugx FROM payments WHERE substr(created_at,1,10)=? GROUP BY method",[today]);
+     return result(200,{ok:true,today:sums,paymentMethods});
+    }
+    if(action==="audit")return result(200,{ok:true,events:exec("SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 200")});
+    return fail(400,"Unsupported read action");
+   }
+   if(p==="/api/pos"&&method==="POST"){
+    const action=body.action,area=["manage-service","manage-category"].includes(action)?"services":action==="manage-stylist"?"stylists":["open-cashier","close-cashier"].includes(action)?"cashier":["update-settings","update-system-settings"].includes(action)?"settings":action==="void-order"?"void":"orders";
+    if(!perms[area])return fail(403,"You do not have access to this area");
+    if(action==="open-cashier"){
+     if(exec("SELECT id FROM cashier_sessions WHERE status='open'").length)return fail(409,"A cashier session is already open");
+     const sid=id();run("INSERT INTO cashier_sessions VALUES(?,?,?,?,?,?,?)",[sid,actor.id,nameOf(actor),now(),null,"open",null].slice(0,6));audit(actor,"CASHIER_SESSION_OPENED","cashier_session",sid);persist();return result(201,{ok:true,session:exec("SELECT * FROM cashier_sessions WHERE id=?",[sid])[0]});
+    }
+    if(action==="close-cashier"){
+     const s=exec("SELECT * FROM cashier_sessions WHERE status='open' LIMIT 1")[0];if(!s||(!admin&&s.employee_id!==actor.id))return fail(409,"No cashier session you can close");
+     run("UPDATE cashier_sessions SET status='closed',ended_at=? WHERE id=?",[now(),s.id]);audit(actor,"CASHIER_SESSION_CLOSED","cashier_session",s.id);persist();return result(200,{ok:true});
+    }
+    if(action==="create-order"){
+     if(!Array.isArray(body.items)||!body.items.length||body.items.length>40)return fail(400,"Add between 1 and 40 order items");
+     const s=exec("SELECT id FROM cashier_sessions WHERE status='open' AND employee_id=?",[actor.id])[0];if(!s)return fail(409,"Open a cashier session before creating an order");
+     let subtotal=0,prepared=[];
+     for(const line of body.items){
+      if(!Number.isInteger(line.quantity)||line.quantity<1||line.quantity>100)return fail(400,"Invalid quantity");
+      const service=exec("SELECT s.*,c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.id=? AND s.active=1",[line.serviceId])[0];if(!service)return fail(400,"Selected service unavailable");
+      const price=service.prompt_for_price?line.unitPrice:service.price_ugx;if(!safeInt(price)||price<1)return fail(400,"Invalid service price");
+      const stylist=line.stylistId?exec("SELECT * FROM stylists WHERE id=? AND active=1",[line.stylistId])[0]:null;if(line.stylistId&&!stylist)return fail(400,"Selected stylist unavailable");
+      const total=price*line.quantity;if(!Number.isSafeInteger(total)||!Number.isSafeInteger(subtotal+total))return fail(400,"Order total exceeds supported range");
+      subtotal+=total;prepared.push({service,stylist,price,quantity:line.quantity,total});
+     }
+     const gratuity=body.gratuity||0;if(!safeInt(gratuity))return fail(400,"Invalid gratuity");
+     const oid=id(),ref="GN-"+Date.now().toString(36).toUpperCase()+"-"+crypto.randomBytes(2).toString("hex").toUpperCase(),total=subtotal+gratuity;
+     run("INSERT INTO orders(id,order_number,ticket_number,status,cashier_employee_id,cashier_name_snapshot,cashier_session_id,subtotal_ugx,gratuity_ugx,total_ugx,balance_ugx,payment_reference,occurred_at,created_at) VALUES(?,?,?,'pending',?,?,?,?,?,?,?,?,?,?)",[oid,ref,ref,actor.id,nameOf(actor),s.id,subtotal,gratuity,total,total,body.paymentReference||null,now(),now()]);
+     for(const l of prepared)run("INSERT INTO order_items VALUES(?,?,?,?,?,?,?,?,?,?)",[id(),oid,l.service.id,l.service.name,l.service.category_name,l.price,l.quantity,l.total,l.stylist?.id||null,l.stylist?.display_name||null]);
+     audit(actor,"ORDER_CREATED","order",oid,{orderNumber:ref,totalUgx:total});persist();return result(201,{ok:true,order:{id:oid,orderNumber:ref,ticketNumber:ref,status:"pending",subtotalUgx:subtotal,gratuityUgx:gratuity,totalUgx:total,balanceUgx:total}});
+    }
+    if(action==="add-payment"){
+     const {orderId,amount,tendered,method}=body;if(!safeInt(amount)||amount<1||!safeInt(tendered)||tendered<amount||!METHODS.includes(method))return fail(400,"Invalid payment details");
+     const o=exec("SELECT * FROM orders WHERE id=?",[orderId])[0];if(!o||o.status==="void"||o.balance_ugx<amount)return fail(409,"Order not found or balance changed");
+     const change=method==="Cash"?tendered-amount:0,remaining=o.balance_ugx-amount;
+     run("UPDATE orders SET amount_paid_ugx=amount_paid_ugx+?,balance_ugx=?,change_ugx=change_ugx+?,status=?,payment_summary=?,payment_reference=COALESCE(?,payment_reference) WHERE id=?",[amount,remaining,change,remaining===0?"settled":"pending",method,body.reference||null,orderId]);
+     run("INSERT INTO payments VALUES(?,?,?,?,?,?,?,?,?,?)",[id(),orderId,amount,tendered,change,method,body.reference||null,actor.id,nameOf(actor),now()]);audit(actor,"PAYMENT_RECEIVED","order",orderId,{amount,method});persist();return result(201,{ok:true,order:exec("SELECT * FROM orders WHERE id=?",[orderId])[0]});
+    }
+    if(action==="void-order"){
+     const o=exec("SELECT * FROM orders WHERE id=?",[body.orderId])[0];if(!o||o.amount_paid_ugx>0||o.status==="void")return fail(409,"Paid orders require a recorded refund; this order cannot be voided");
+     run("UPDATE orders SET status='void',void_reason=?,voided_at=? WHERE id=?",[String(body.reason||"").trim(),now(),body.orderId]);audit(actor,"ORDER_VOIDED","order",body.orderId,{reason:body.reason});persist();return result(200,{ok:true});
+    }
+    if(action==="manage-category"){
+     const n=String(body.name||"").trim();if(!n)return fail(400,"Category name required");const cid=body.id||id();
+     if(body.id)run("UPDATE service_categories SET name=?,active=?,sort_order=? WHERE id=?",[n,body.active===false?0:1,body.sortOrder||0,cid]);else run("INSERT INTO service_categories VALUES(?,?,1,?)",[cid,n,body.sortOrder||0]);
+     audit(actor,"CATEGORY_SAVED","category",cid);persist();return result(200,{ok:true,category:{id:cid,name:n}});
+    }
+    if(action==="manage-service"){
+     const n=String(body.name||"").trim(),price=body.price;if(!n||!safeInt(price)||(!price&&!body.promptForPrice))return fail(400,"Valid service name and price required");const sid=body.id||id();
+     if(body.id)run("UPDATE services SET category_id=?,name=?,price_ugx=?,prompt_for_price=?,prompt_for_quantity=?,active=? WHERE id=?",[body.categoryId||null,n,price,body.promptForPrice?1:0,body.promptForQuantity?1:0,body.active===false?0:1,sid]);else run("INSERT INTO services VALUES(?,?,?,?,?,?,1)",[sid,body.categoryId||null,n,price,body.promptForPrice?1:0,body.promptForQuantity?1:0]);
+     audit(actor,"SERVICE_SAVED","service",sid);persist();return result(200,{ok:true,service:{id:sid,name:n,price_ugx:price}});
+    }
+    if(action==="manage-stylist"){
+     const n=String(body.name||"").trim();if(!n)return fail(400,"Stylist name required");const sid=body.id||id();
+     if(body.id)run("UPDATE stylists SET display_name=?,active=? WHERE id=?",[n,body.active===false?0:1,sid]);else run("INSERT INTO stylists VALUES(?,?,1)",[sid,n]);
+     audit(actor,"STYLIST_SAVED","stylist",sid);persist();return result(200,{ok:true,stylist:{id:sid,display_name:n}});
+    }
+    if(action==="update-settings"){
+     run("INSERT OR REPLACE INTO salon_settings VALUES(1,?,?,?,?,?)",[body.salonName||"Salon De Styles",body.address||null,body.city||null,body.region||null,body.phoneNumber||null]);persist();return result(200,{ok:true});
+    }
+    if(action==="update-system-settings"){
+     const settings={stationName:body.stationName||"Reception",printerMode:"browser",paperWidthMm:body.paperWidthMm||80,receiptCopies:body.receiptCopies||1,cashEnabled:body.cashEnabled!==false,mtnEnabled:body.mtnEnabled!==false,airtelEnabled:body.airtelEnabled!==false,cardEnabled:!!body.cardEnabled,mobileMoneyStatus:"manual_recording_only"};
+     run("INSERT OR REPLACE INTO system_settings VALUES(1,?)",[JSON.stringify(settings)]);persist();return result(200,{ok:true,settings});
+    }
+    return fail(400,"Unsupported POS action");
+   }
+   return fail(404,"Not found");
+  }catch(error){if(/UNIQUE constraint/.test(error.message))return fail(409,"That record already exists or a cashier session is already open");return fail(500,"Local service error: "+error.message);}
+ };
+ const init=async()=>{
+  fs.mkdirSync(userDataPath,{recursive:true});databasePath=path.join(userDataPath,"salon-de-styles.sqlite");
+  const SQL=await initSqlJs({wasmBinary:fs.readFileSync(require.resolve("sql.js/dist/sql-wasm.wasm"))});
+  db=fs.existsSync(databasePath)?new SQL.Database(fs.readFileSync(databasePath)):new SQL.Database();
+  db.run(schema);
+  if(!exec("SELECT id FROM employees LIMIT 1").length){
+   const eid=id();run("INSERT INTO employees(id,first_name,last_name,role,is_owner,pin_hash,pin_fingerprint,active,permissions,created_at) VALUES(?,?,?,'admin',1,?,?,1,'{}',?)",[eid,"Salon","Administrator",hashPin("1"),fingerprint("1"),now()]);
+   audit(null,"DEFAULT_OWNER_CREATED","employee",eid,{temporaryPin:true});
+  }
+  run("INSERT OR IGNORE INTO system_settings VALUES(1,?)",[JSON.stringify({stationName:"Reception",printerMode:"browser",paperWidthMm:80,receiptCopies:1,cashEnabled:true,mtnEnabled:true,airtelEnabled:true,cardEnabled:false})]);
+  run("INSERT OR IGNORE INTO salon_settings(singleton,salon_name) VALUES(1,'Salon De Styles')");
+  persist();
+ };
+ return {init,handle,get databasePath(){return databasePath;}};
+}
+module.exports={createLocalStore};
