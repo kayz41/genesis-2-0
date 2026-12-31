@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const initSqlJs = require("sql.js");
 
-const AREAS = ["backoffice","reports","cashier","orders","services","stylists","employees","settings","audit","void","inventory","customers","appointments"];
+const AREAS = ["backoffice","reports","cashier","orders","services","stylists","employees","settings","audit","void","inventory","customers","appointments","timecard"];
 const METHODS = ["Cash","MTN Mobile Money","Airtel Money","Card","Cheque","Gift Card"];
 const now = () => new Date().toISOString();
 const id = () => crypto.randomUUID();
@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS inventory_items(id TEXT PRIMARY KEY,name TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS stock_movements(id TEXT PRIMARY KEY,item_id TEXT NOT NULL REFERENCES inventory_items(id),quantity_delta REAL NOT NULL,reason TEXT NOT NULL,actor_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT,phone TEXT,email TEXT,notes TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS appointments(id TEXT PRIMARY KEY,customer_id TEXT REFERENCES customers(id),stylist_id TEXT REFERENCES stylists(id),service_id TEXT REFERENCES services(id),starts_at TEXT NOT NULL,ends_at TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'booked',notes TEXT,created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS cashier_movements(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES cashier_sessions(id),employee_id TEXT REFERENCES employees(id),movement_type TEXT NOT NULL CHECK(movement_type IN ('opening_float','cash_in','cash_out','closing_count')),amount_ugx INTEGER NOT NULL CHECK(amount_ugx>=0),reason TEXT NOT NULL,created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS timecards(id TEXT PRIMARY KEY,employee_id TEXT NOT NULL REFERENCES employees(id),clock_in TEXT NOT NULL,clock_out TEXT,notes TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_timecard_per_employee ON timecards(employee_id) WHERE clock_out IS NULL);
 CREATE TABLE IF NOT EXISTS audit_events(id TEXT PRIMARY KEY,actor_employee_id TEXT REFERENCES employees(id),actor_name_snapshot TEXT NOT NULL,action TEXT NOT NULL,entity_type TEXT NOT NULL,entity_id TEXT,details TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS orders_created_idx ON orders(occurred_at DESC);
 CREATE INDEX IF NOT EXISTS audit_created_idx ON audit_events(created_at DESC);
@@ -137,7 +140,7 @@ function createLocalStore({userDataPath}) {
     return fail(400,"Unsupported staff administration action");
    }
    if(p==="/api/pos"&&method==="GET"){
-    const area=action==="reports"?"reports":action==="audit"?"audit":action==="cashier-summary"?"cashier":action==="services"?"services":action==="stylists"?"stylists":"orders";
+    const area=action==="reports"?"reports":action==="audit"?"audit":action==="cashier-summary"?"cashier":action==="services"?"services":action==="stylists"?"stylists":action==="customers"?"customers":action==="inventory"?"inventory":action==="appointments"?"appointments":action==="timecards"?"timecard":"orders";
     if(!perms[area])return fail(403,"You do not have access to this area");
     if(action==="bootstrap"||action==="services"){
      const services=exec("SELECT s.id,s.name,s.price_ugx,s.prompt_for_price,s.prompt_for_quantity,s.category_id,c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.active=1 ORDER BY c.sort_order,c.name,s.name");
@@ -158,6 +161,10 @@ function createLocalStore({userDataPath}) {
      const paymentMethods=exec("SELECT method,SUM(amount_ugx) AS amount_ugx FROM payments WHERE substr(created_at,1,10)=? GROUP BY method",[today]);
      return result(200,{ok:true,today:sums,paymentMethods});
     }
+    if(action==="customers")return result(200,{ok:true,customers:exec("SELECT * FROM customers ORDER BY last_name,first_name LIMIT 1000")});
+    if(action==="inventory")return result(200,{ok:true,items:exec("SELECT * FROM inventory_items WHERE active=1 ORDER BY name"),movements:exec("SELECT m.*,i.name AS item_name FROM stock_movements m JOIN inventory_items i ON i.id=m.item_id ORDER BY m.created_at DESC LIMIT 200")});
+    if(action==="appointments")return result(200,{ok:true,appointments:exec("SELECT a.*,c.first_name||' '||COALESCE(c.last_name,'') AS customer_name,s.display_name AS stylist_name,v.name AS service_name FROM appointments a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN stylists s ON s.id=a.stylist_id LEFT JOIN services v ON v.id=a.service_id WHERE a.status<>'cancelled' ORDER BY a.starts_at LIMIT 1000")});
+    if(action==="timecards")return result(200,{ok:true,timecards:exec("SELECT * FROM timecards ORDER BY clock_in DESC LIMIT 200")});
     if(action==="audit")return result(200,{ok:true,events:exec("SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 200").map(e=>({...e,details:JSON.parse(e.details||"{}")}))});
     return fail(400,"Unsupported read action");
    }
@@ -222,6 +229,70 @@ function createLocalStore({userDataPath}) {
     if(action==="update-system-settings"){
      const settings={stationName:body.stationName||"Reception",printerMode:"browser",paperWidthMm:body.paperWidthMm||80,receiptCopies:body.receiptCopies||1,cashEnabled:body.cashEnabled!==false,mtnEnabled:body.mtnEnabled!==false,airtelEnabled:body.airtelEnabled!==false,cardEnabled:!!body.cardEnabled,mobileMoneyStatus:"manual_recording_only"};
      run("INSERT OR REPLACE INTO system_settings VALUES(1,?)",[JSON.stringify(settings)]);persist();return result(200,{ok:true,settings});
+    }
+    if(action==="create-refund"){
+     if(!perms.void)return fail(403,"Refund permission required");
+     const order=exec("SELECT * FROM orders WHERE id=?",[body.orderId])[0],amount=body.amount,reason=String(body.reason||"").trim(),method=body.method;
+     if(!order||order.amount_paid_ugx<1||!safeInt(amount)||amount<1||reason.length<3||!METHODS.includes(method))return fail(400,"Enter a valid refund amount, reason and method");
+     const paid=exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM payments WHERE order_id=?",[order.id])[0].amount;
+     const refunded=exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM refunds WHERE order_id=?",[order.id])[0].amount;
+     if(amount>paid-refunded)return fail(409,"Refund exceeds the amount collected less previous refunds");
+     const rid=id();run("INSERT INTO refunds VALUES(?,?,?,?,?,?,?)",[rid,order.id,amount,reason,method,actor.id,now()]);
+     audit(actor,"REFUND_RECORDED","order",order.id,{refundId:rid,amountUgx:amount,method,reason});persist();return result(201,{ok:true,refundId:rid,remainingRefundableUgx:paid-refunded-amount});
+    }
+    if(action==="create-payout"){
+     if(!safeInt(body.amount)||body.amount<1||String(body.reason||"").trim().length<3)return fail(400,"Enter a payout amount and reason");
+     const session=exec("SELECT id FROM cashier_sessions WHERE status='open' AND employee_id=?",[actor.id])[0];if(!session)return fail(409,"Open a cashier session before recording a payout");
+     const pid=id();run("INSERT INTO payouts VALUES(?,?,?,?,?,?)",[pid,body.amount,String(body.reason).trim(),String(body.paidTo||"").trim()||null,actor.id,now()]);
+     audit(actor,"PAYOUT_RECORDED","payout",pid,{amountUgx:body.amount,reason:body.reason});persist();return result(201,{ok:true,payoutId:pid});
+    }
+    if(action==="cash-movement"){
+     const session=exec("SELECT id FROM cashier_sessions WHERE status='open' AND employee_id=?",[actor.id])[0];
+     if(!session)return fail(409,"Open your cashier session first");
+     const kinds=["opening_float","cash_in","cash_out","closing_count"];
+     if(!kinds.includes(body.movementType)||!safeInt(body.amount)||String(body.reason||"").trim().length<2)return fail(400,"Enter a valid cash movement");
+     const mid=id();run("INSERT INTO cashier_movements VALUES(?,?,?,?,?,?,?)",[mid,session.id,actor.id,body.movementType,body.amount,String(body.reason).trim(),now()]);
+     audit(actor,"CASH_MOVEMENT_RECORDED","cashier_session",session.id,{movementType:body.movementType,amountUgx:body.amount});persist();return result(201,{ok:true,movementId:mid});
+    }
+    if(action==="manage-customer"){
+     const first=String(body.firstName||"").trim(),last=String(body.lastName||"").trim(),phone=String(body.phone||"").trim();
+     if(!first)return fail(400,"Customer first name is required");
+     const cid=body.id||id();
+     if(body.id)run("UPDATE customers SET first_name=?,last_name=?,phone=?,email=?,notes=? WHERE id=?",[first,last||null,phone||null,body.email||null,body.notes||null,cid]);
+     else run("INSERT INTO customers VALUES(?,?,?,?,?,?,?)",[cid,first,last||null,phone||null,body.email||null,body.notes||null,now()]);
+     audit(actor,body.id?"CUSTOMER_UPDATED":"CUSTOMER_CREATED","customer",cid);persist();return result(200,{ok:true,customer:exec("SELECT * FROM customers WHERE id=?",[cid])[0]});
+    }
+    if(action==="manage-inventory-item"){
+     const name=String(body.name||"").trim();if(!name||!safeInt(body.costUgx||0)||!Number.isFinite(Number(body.reorderLevel||0)))return fail(400,"Enter a valid inventory item");
+     const iid=body.id||id();
+     if(body.id)run("UPDATE inventory_items SET name=?,sku=?,unit=?,reorder_level=?,cost_ugx=?,active=? WHERE id=?",[name,body.sku||null,body.unit||"unit",Number(body.reorderLevel||0),body.costUgx||0,body.active===false?0:1,iid]);
+     else run("INSERT INTO inventory_items(id,name,sku,quantity,unit,reorder_level,cost_ugx,active) VALUES(?,?,?,0,?,?,?,1)",[iid,name,body.sku||null,body.unit||"unit",Number(body.reorderLevel||0),body.costUgx||0]);
+     audit(actor,body.id?"INVENTORY_ITEM_UPDATED":"INVENTORY_ITEM_CREATED","inventory_item",iid);persist();return result(200,{ok:true,item:exec("SELECT * FROM inventory_items WHERE id=?",[iid])[0]});
+    }
+    if(action==="stock-adjust"){
+     const item=exec("SELECT * FROM inventory_items WHERE id=? AND active=1",[body.itemId])[0],delta=Number(body.quantityDelta),reason=String(body.reason||"").trim();
+     if(!item||!Number.isFinite(delta)||delta===0||reason.length<2||item.quantity+delta<0)return fail(400,"Enter a valid stock adjustment; quantity cannot become negative");
+     run("UPDATE inventory_items SET quantity=quantity+? WHERE id=?",[delta,item.id]);run("INSERT INTO stock_movements VALUES(?,?,?,?,?,?)",[id(),item.id,delta,reason,actor.id,now()]);
+     audit(actor,"STOCK_ADJUSTED","inventory_item",item.id,{quantityDelta:delta,reason});persist();return result(200,{ok:true,item:exec("SELECT * FROM inventory_items WHERE id=?",[item.id])[0]});
+    }
+    if(action==="manage-appointment"){
+     const starts=new Date(body.startsAt),ends=new Date(body.endsAt),status=body.status||"booked";
+     if(!Number.isFinite(starts.getTime())||!Number.isFinite(ends.getTime())||ends<=starts||!["booked","arrived","completed","cancelled","no_show"].includes(status))return fail(400,"Enter a valid appointment time and status");
+     if(body.stylistId){const conflict=exec("SELECT id FROM appointments WHERE stylist_id=? AND status IN ('booked','arrived') AND starts_at<? AND ends_at>? AND id<>?",[body.stylistId,ends.toISOString(),starts.toISOString(),body.id||""]);if(conflict.length)return fail(409,"This stylist already has an appointment during that time");}
+     const aid=body.id||id();
+     if(body.id)run("UPDATE appointments SET customer_id=?,stylist_id=?,service_id=?,starts_at=?,ends_at=?,status=?,notes=? WHERE id=?",[body.customerId||null,body.stylistId||null,body.serviceId||null,starts.toISOString(),ends.toISOString(),status,body.notes||null,aid]);
+     else run("INSERT INTO appointments VALUES(?,?,?,?,?,?,?,?,?)",[aid,body.customerId||null,body.stylistId||null,body.serviceId||null,starts.toISOString(),ends.toISOString(),status,body.notes||null,now()]);
+     audit(actor,body.id?"APPOINTMENT_UPDATED":"APPOINTMENT_CREATED","appointment",aid);persist();return result(200,{ok:true,appointment:exec("SELECT * FROM appointments WHERE id=?",[aid])[0]});
+    }
+    if(action==="timeclock"){
+     const open=exec("SELECT * FROM timecards WHERE employee_id=? AND clock_out IS NULL",[actor.id])[0];
+     if(body.actionType==="clock-in"){
+      if(open)return fail(409,"You are already clocked in");const tid=id();run("INSERT INTO timecards VALUES(?,?,?,?,?)",[tid,actor.id,now(),null,null]);audit(actor,"TIME_CLOCKED_IN","timecard",tid);persist();return result(201,{ok:true,timecard:exec("SELECT * FROM timecards WHERE id=?",[tid])[0]});
+     }
+     if(body.actionType==="clock-out"){
+      if(!open)return fail(409,"You are not clocked in");run("UPDATE timecards SET clock_out=? WHERE id=?",[now(),open.id]);audit(actor,"TIME_CLOCKED_OUT","timecard",open.id);persist();return result(200,{ok:true});
+     }
+     return fail(400,"Choose clock-in or clock-out");
     }
     return fail(400,"Unsupported POS action");
    }
