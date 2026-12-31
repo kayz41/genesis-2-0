@@ -17,6 +17,9 @@ test("saved customer is linked to a sale for visit history",async()=>{
  const service=await call("POST","/api/pos",{action:"manage-service",name:"Haircut",categoryId:category.body.category.id,price:10000});
  const order=await call("POST","/api/pos",{action:"create-order",customerId:customer.body.customer.id,items:[{serviceId:service.body.service.id,quantity:1}]});
  assert.equal(order.status,201);
+ await call("POST","/api/pos",{action:"add-payment",orderId:order.body.order.id,amount:10000,tendered:10000,method:"Cash"});
+ const customerHistory=await call("GET","/api/pos?action=customers");
+ assert.equal(customerHistory.body.customers[0].visit_count,1);assert.equal(customerHistory.body.customers[0].total_spend,10000);
  const orders=await call("GET","/api/pos?action=orders");
  assert.equal(orders.body.orders[0].customer_id,customer.body.customer.id);
  fs.rmSync(dir,{recursive:true,force:true});
