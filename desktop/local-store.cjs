@@ -292,6 +292,7 @@ function createLocalStore({userDataPath}) {
     if(action==="void-order"){
      const o=exec("SELECT * FROM orders WHERE id=?",[body.orderId])[0];if(!o||o.amount_paid_ugx>0||o.status==="void")return fail(409,"Paid orders require a recorded refund; this order cannot be voided");
      run("UPDATE orders SET status='void',void_reason=?,voided_at=? WHERE id=?",[String(body.reason||"").trim(),now(),body.orderId]);
+     run("DELETE FROM commission_ledger WHERE order_id=? AND status='pending'",[body.orderId]);
      const productLines=exec("SELECT product_id,quantity FROM order_items WHERE order_id=? AND product_id IS NOT NULL",[body.orderId]);
      for(const line of productLines){run("UPDATE products SET quantity=quantity+? WHERE id=?",[line.quantity,line.product_id]);run("INSERT INTO product_stock_movements VALUES(?,?,?,?,?,?)",[id(),line.product_id,line.quantity,"Voided order "+o.order_number,actor.id,now()]);}
      audit(actor,"ORDER_VOIDED","order",body.orderId,{reason:body.reason});persist();return result(200,{ok:true});
