@@ -1,0 +1,31 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const os=require("node:os");
+const path=require("node:path");
+const {createLocalStore}=require("../desktop/local-store.cjs");
+
+test("cashier closeout reconciles float, cash sales, movements and payouts",async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"salon-cashier-"));
+ const store=createLocalStore({userDataPath:dir});await store.init();
+ const login=await store.handle({method:"POST",url:"/api/auth",body:{action:"login",pin:"1"}});
+ const cookie=login.headers["Set-Cookie"].split(";")[0];
+ const call=(method,url,body={})=>store.handle({method,url,body,headers:{cookie}});
+ const opened=await call("POST","/api/pos",{action:"open-cashier"});assert.equal(opened.status,201);
+ await call("POST","/api/pos",{action:"cash-movement",movementType:"opening_float",amount:10000,reason:"Opening float"});
+ const category=await call("POST","/api/pos",{action:"manage-category",name:"Cut"});
+ const service=await call("POST","/api/pos",{action:"manage-service",name:"Cut Service",categoryId:category.body.category.id,price:5000});
+ const order=await call("POST","/api/pos",{action:"create-order",items:[{serviceId:service.body.service.id,quantity:1}]});
+ await call("POST","/api/pos",{action:"add-payment",orderId:order.body.order.id,amount:5000,tendered:5000,method:"Cash"});
+ await call("POST","/api/pos",{action:"cash-movement",movementType:"cash_in",amount:2000,reason:"Till top up"});
+ await call("POST","/api/pos",{action:"cash-movement",movementType:"cash_out",amount:1000,reason:"Petty cash"});
+ await call("POST","/api/pos",{action:"create-payout",amount:500,reason:"Cleaning",paidTo:"Supplier"});
+ let summary=await call("GET","/api/pos?action=cashier-summary&sessionId="+opened.body.session.id);
+ assert.equal(summary.body.cashExpectedUgx,15500);
+ const blocked=await call("POST","/api/pos",{action:"close-cashier"});assert.equal(blocked.status,409);
+ await call("POST","/api/pos",{action:"cash-movement",movementType:"closing_count",amount:15000,reason:"Counted"});
+ summary=await call("GET","/api/pos?action=cashier-summary&sessionId="+opened.body.session.id);
+ assert.equal(summary.body.cashDiscrepancyUgx,-500);
+ const closed=await call("POST","/api/pos",{action:"close-cashier"});assert.equal(closed.status,200);
+ fs.rmSync(dir,{recursive:true,force:true});
+});
