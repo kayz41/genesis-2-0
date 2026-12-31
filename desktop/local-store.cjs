@@ -189,7 +189,7 @@ function createLocalStore({userDataPath}) {
      return result(200,{ok:true,today:sums,paymentMethods});
     }
     if(action==="customers")return result(200,{ok:true,customers:exec("SELECT * FROM customers ORDER BY last_name,first_name LIMIT 1000")});
-    if(action==="inventory")return result(200,{ok:true,items:exec("SELECT * FROM inventory_items WHERE active=1 ORDER BY name"),movements:exec("SELECT m.*,i.name AS item_name FROM stock_movements m JOIN inventory_items i ON i.id=m.item_id ORDER BY m.created_at DESC LIMIT 200")});
+    if(action==="inventory")return result(200,{ok:true,items:exec("SELECT * FROM inventory_items WHERE active=1 ORDER BY name"),products:exec("SELECT * FROM products WHERE active=1 ORDER BY name"),movements:exec("SELECT m.*,i.name AS item_name FROM stock_movements m JOIN inventory_items i ON i.id=m.item_id ORDER BY m.created_at DESC LIMIT 200"),productMovements:exec("SELECT m.*,p.name AS product_name FROM product_stock_movements m JOIN products p ON p.id=m.product_id ORDER BY m.created_at DESC LIMIT 200")});
     if(action==="appointments")return result(200,{ok:true,appointments:exec("SELECT a.*,c.first_name||' '||COALESCE(c.last_name,'') AS customer_name,s.display_name AS stylist_name,v.name AS service_name FROM appointments a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN stylists s ON s.id=a.stylist_id LEFT JOIN services v ON v.id=a.service_id WHERE a.status<>'cancelled' ORDER BY a.starts_at LIMIT 1000")});
     if(action==="timecards")return result(200,{ok:true,timecards:exec("SELECT * FROM timecards ORDER BY clock_in DESC LIMIT 200")});
     if(action==="commissions")return result(200,{ok:true,rules:exec("SELECT r.*,s.name AS service_name,t.display_name AS stylist_name FROM commission_rules r JOIN services s ON s.id=r.service_id LEFT JOIN stylists t ON t.id=r.stylist_id WHERE r.active=1 ORDER BY s.name,t.display_name"),ledger:exec("SELECT l.*,t.display_name AS stylist_name,o.order_number FROM commission_ledger l JOIN stylists t ON t.id=l.stylist_id JOIN orders o ON o.id=l.order_id ORDER BY l.created_at DESC LIMIT 500"),totals:exec("SELECT stylist_id,SUM(amount_ugx) AS commission_ugx FROM commission_ledger WHERE status='earned' GROUP BY stylist_id")});
@@ -197,7 +197,7 @@ function createLocalStore({userDataPath}) {
     return fail(400,"Unsupported read action");
    }
    if(p==="/api/pos"&&method==="POST"){
-    const action=body.action,area=["manage-service","manage-category"].includes(action)?"services":action==="manage-stylist"?"stylists":action==="manage-customer"?"customers":["manage-inventory-item","stock-adjust"].includes(action)?"inventory":action==="manage-appointment"?"appointments":action==="manage-commission-rule"?"reports":action==="timeclock"?"timecard":action==="create-refund"?"void":["open-cashier","close-cashier","create-payout","cash-movement"].includes(action)?"cashier":["update-settings","update-system-settings"].includes(action)?"settings":action==="void-order"?"void":"orders";
+    const action=body.action,area=["manage-service","manage-category"].includes(action)?"services":action==="manage-stylist"?"stylists":action==="manage-customer"?"customers":["manage-inventory-item","stock-adjust","manage-product","product-stock-adjust"].includes(action)?"inventory":action==="manage-appointment"?"appointments":action==="manage-commission-rule"?"reports":action==="timeclock"?"timecard":action==="create-refund"?"void":["open-cashier","close-cashier","create-payout","cash-movement"].includes(action)?"cashier":["update-settings","update-system-settings"].includes(action)?"settings":action==="void-order"?"void":"orders";
     if(!perms[area])return fail(403,"You do not have access to this area");
     if(action==="open-cashier"){
      if(exec("SELECT id FROM cashier_sessions WHERE status='open'").length)return fail(409,"A cashier session is already open");
@@ -261,7 +261,10 @@ function createLocalStore({userDataPath}) {
     }
     if(action==="void-order"){
      const o=exec("SELECT * FROM orders WHERE id=?",[body.orderId])[0];if(!o||o.amount_paid_ugx>0||o.status==="void")return fail(409,"Paid orders require a recorded refund; this order cannot be voided");
-     run("UPDATE orders SET status='void',void_reason=?,voided_at=? WHERE id=?",[String(body.reason||"").trim(),now(),body.orderId]);audit(actor,"ORDER_VOIDED","order",body.orderId,{reason:body.reason});persist();return result(200,{ok:true});
+     run("UPDATE orders SET status='void',void_reason=?,voided_at=? WHERE id=?",[String(body.reason||"").trim(),now(),body.orderId]);
+     const productLines=exec("SELECT product_id,quantity FROM order_items WHERE order_id=? AND product_id IS NOT NULL",[body.orderId]);
+     for(const line of productLines){run("UPDATE products SET quantity=quantity+? WHERE id=?",[line.quantity,line.product_id]);run("INSERT INTO product_stock_movements VALUES(?,?,?,?,?,?)",[id(),line.product_id,line.quantity,"Voided order "+o.order_number,actor.id,now()]);}
+     audit(actor,"ORDER_VOIDED","order",body.orderId,{reason:body.reason});persist();return result(200,{ok:true});
     }
     if(action==="manage-category"){
      const n=String(body.name||"").trim();if(!n)return fail(400,"Category name required");const cid=body.id||id();
@@ -321,6 +324,20 @@ function createLocalStore({userDataPath}) {
      if(body.id)run("UPDATE customers SET first_name=?,last_name=?,phone=?,email=?,notes=? WHERE id=?",[first,last||null,phone||null,body.email||null,body.notes||null,cid]);
      else run("INSERT INTO customers VALUES(?,?,?,?,?,?,?)",[cid,first,last||null,phone||null,body.email||null,body.notes||null,now()]);
      audit(actor,body.id?"CUSTOMER_UPDATED":"CUSTOMER_CREATED","customer",cid);persist();return result(200,{ok:true,customer:exec("SELECT * FROM customers WHERE id=?",[cid])[0]});
+    }
+    if(action==="manage-product"){
+     const name=String(body.name||"").trim(),price=body.priceUgx,cost=body.costUgx||0,quantity=body.initialQuantity||0,reorder=body.reorderLevel||0;
+     if(!name||!safeInt(price)||price<1||!safeInt(cost)||!Number.isInteger(quantity)||quantity<0||!Number.isInteger(reorder)||reorder<0)return fail(400,"Enter valid product pricing and stock values");
+     const pid=body.id||id();
+     if(body.id)run("UPDATE products SET name=?,sku=?,price_ugx=?,cost_ugx=?,reorder_level=?,active=? WHERE id=?",[name,body.sku||null,price,cost,reorder,body.active===false?0:1,pid]);
+     else {run("INSERT INTO products VALUES(?,?,?,?,?,?,?,1)",[pid,name,body.sku||null,price,cost,0,reorder]);if(quantity>0){run("UPDATE products SET quantity=? WHERE id=?",[quantity,pid]);run("INSERT INTO product_stock_movements VALUES(?,?,?,?,?,?)",[id(),pid,quantity,"Initial stock",actor.id,now()]);}}
+     audit(actor,body.id?"PRODUCT_UPDATED":"PRODUCT_CREATED","product",pid);persist();return result(200,{ok:true,product:exec("SELECT * FROM products WHERE id=?",[pid])[0]});
+    }
+    if(action==="product-stock-adjust"){
+     const product=exec("SELECT * FROM products WHERE id=? AND active=1",[body.productId])[0],delta=Number(body.quantityDelta),reason=String(body.reason||"").trim();
+     if(!product||!Number.isInteger(delta)||delta===0||reason.length<2||product.quantity+delta<0)return fail(400,"Enter a valid product stock adjustment");
+     run("UPDATE products SET quantity=quantity+? WHERE id=?",[delta,product.id]);run("INSERT INTO product_stock_movements VALUES(?,?,?,?,?,?)",[id(),product.id,delta,reason,actor.id,now()]);
+     audit(actor,"PRODUCT_STOCK_ADJUSTED","product",product.id,{quantityDelta:delta,reason});persist();return result(200,{ok:true,product:exec("SELECT * FROM products WHERE id=?",[product.id])[0]});
     }
     if(action==="manage-inventory-item"){
      const name=String(body.name||"").trim();if(!name||!safeInt(body.costUgx||0)||!Number.isFinite(Number(body.reorderLevel||0)))return fail(400,"Enter a valid inventory item");
