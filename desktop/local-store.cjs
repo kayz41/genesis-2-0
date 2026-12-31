@@ -49,7 +49,7 @@ CREATE INDEX IF NOT EXISTS audit_created_idx ON audit_events(created_at DESC);
 `;
 
 function createLocalStore({userDataPath}) {
- let db, databasePath;
+ let db, databasePath, SQLCtor;
  const persist=()=>{
   const bytes=db.export(),tmp=databasePath+".tmp";
   fs.writeFileSync(tmp,Buffer.from(bytes));fs.renameSync(tmp,databasePath);
@@ -302,6 +302,7 @@ function createLocalStore({userDataPath}) {
  const init=async()=>{
   fs.mkdirSync(userDataPath,{recursive:true});databasePath=path.join(userDataPath,"salon-de-styles.sqlite");
   const SQL=await initSqlJs({wasmBinary:fs.readFileSync(require.resolve("sql.js/dist/sql-wasm.wasm"))});
+  SQLCtor=SQL;
   db=fs.existsSync(databasePath)?new SQL.Database(fs.readFileSync(databasePath)):new SQL.Database();
   db.run(schema);
   if(!exec("SELECT id FROM employees LIMIT 1").length){
@@ -312,6 +313,23 @@ function createLocalStore({userDataPath}) {
   run("INSERT OR IGNORE INTO salon_settings(singleton,salon_name) VALUES(1,'Salon De Styles')");
   persist();
  };
- return {init,handle,get databasePath(){return databasePath;}};
+ const backupTo=filePath=>{
+  persist();fs.copyFileSync(databasePath,filePath);
+  return {path:filePath,size:fs.statSync(filePath).size};
+ };
+ const restoreFrom=filePath=>{
+  const bytes=fs.readFileSync(filePath),restored=new SQLCtor.Database(bytes);
+  try{
+   const integrity=restored.exec("PRAGMA integrity_check");
+   if(integrity[0]?.values?.[0]?.[0]!=="ok")throw new Error("Backup database failed integrity verification");
+   const required=["employees","orders","order_items","payments","audit_events"];
+   const found=restored.exec("SELECT name FROM sqlite_master WHERE type='table'");
+   const names=new Set(found[0]?.values?.map(row=>row[0])||[]);
+   if(required.some(name=>!names.has(name)))throw new Error("Selected file is not a Salon De Styles backup");
+   const previous=db;db=restored;persist();previous.close();
+   return {restored:true};
+  }catch(error){restored.close();throw error;}
+ };
+ return {init,handle,backupTo,restoreFrom,get databasePath(){return databasePath;}};
 }
 module.exports={createLocalStore};
