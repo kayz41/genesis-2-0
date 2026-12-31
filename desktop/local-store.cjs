@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,order_number TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS order_items(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),service_id TEXT REFERENCES services(id),service_name_snapshot TEXT NOT NULL,category_name_snapshot TEXT,unit_price_ugx INTEGER NOT NULL,quantity INTEGER NOT NULL,line_total_ugx INTEGER NOT NULL,stylist_id TEXT REFERENCES stylists(id),stylist_name_snapshot TEXT);
 CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,tendered_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL,method TEXT NOT NULL,reference TEXT,received_by_employee_id TEXT REFERENCES employees(id),received_by_name_snapshot TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS refunds(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,method TEXT NOT NULL,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS payouts(id TEXT PRIMARY KEY,amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,paid_to TEXT,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS payouts(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES cashier_sessions(id),amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,paid_to TEXT,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS commission_rules(id TEXT PRIMARY KEY,service_id TEXT NOT NULL REFERENCES services(id),stylist_id TEXT REFERENCES stylists(id),rate_basis_points INTEGER NOT NULL DEFAULT 0 CHECK(rate_basis_points BETWEEN 0 AND 10000),flat_ugx INTEGER NOT NULL DEFAULT 0 CHECK(flat_ugx>=0),active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS commission_ledger(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),order_item_id TEXT REFERENCES order_items(id),stylist_id TEXT NOT NULL REFERENCES stylists(id),amount_ugx INTEGER NOT NULL,entry_type TEXT NOT NULL CHECK(entry_type IN ('accrual','refund_reversal')),status TEXT NOT NULL CHECK(status IN ('pending','earned')),created_at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS commission_rule_scope_unique ON commission_rules(service_id,ifnull(stylist_id,'')) WHERE active=1;
@@ -158,6 +158,26 @@ function createLocalStore({userDataPath}) {
      const orders=exec("SELECT * FROM orders WHERE (?=1 OR cashier_employee_id=?) ORDER BY occurred_at DESC LIMIT ?",[admin?1:0,actor.id,Math.min(200,Math.max(1,Number(u.searchParams.get("limit"))||50))]);
      return result(200,{ok:true,orders:orders.map(o=>({...o,items:exec("SELECT id,service_name_snapshot AS service,quantity,line_total_ugx AS lineTotal,stylist_name_snapshot AS stylist FROM order_items WHERE order_id=?",[o.id])}))});
     }
+    if(action==="cashier-summary"){
+     const sessionId=u.searchParams.get("sessionId");
+     const session=exec("SELECT * FROM cashier_sessions WHERE id=? AND (?=1 OR employee_id=?)",[sessionId,admin?1:0,actor.id])[0];
+     if(!session)return fail(404,"Cashier session not found or not accessible");
+     const totals=exec("SELECT COUNT(CASE WHEN status NOT IN ('void','combined') THEN 1 END) AS order_count,COUNT(CASE WHEN status='settled' THEN 1 END) AS paid_order_count,COUNT(CASE WHEN status='pending' THEN 1 END) AS pending_order_count,COALESCE(SUM(CASE WHEN status='settled' THEN total_ugx ELSE 0 END),0) AS sales_ugx FROM orders WHERE cashier_session_id=?",[sessionId])[0];
+     const paymentMethods=exec("SELECT p.method,SUM(p.amount_ugx) AS amount_ugx FROM payments p JOIN orders o ON o.id=p.order_id WHERE o.cashier_session_id=? AND o.status NOT IN ('void','combined') GROUP BY p.method ORDER BY p.method",[sessionId]);
+     const cashSales=exec("SELECT COALESCE(SUM(p.amount_ugx),0) AS amount FROM payments p JOIN orders o ON o.id=p.order_id WHERE o.cashier_session_id=? AND p.method='Cash' AND o.status NOT IN ('void','combined')",[sessionId])[0].amount;
+     const cashRefunds=exec("SELECT COALESCE(SUM(r.amount_ugx),0) AS amount FROM refunds r JOIN orders o ON o.id=r.order_id WHERE o.cashier_session_id=? AND r.method='Cash'",[sessionId])[0].amount;
+     const cashPayouts=exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM payouts WHERE session_id=?",[sessionId])[0].amount;
+     const movements=exec("SELECT movement_type,SUM(amount_ugx) AS amount_ugx FROM cashier_movements WHERE session_id=? GROUP BY movement_type",[sessionId]);
+     const movementAmount=kind=>Number(movements.find(x=>x.movement_type===kind)?.amount_ugx||0);
+     const cashExpectedUgx=movementAmount("opening_float")+cashSales+movementAmount("cash_in")-movementAmount("cash_out")-cashRefunds-cashPayouts;
+     const latestCount=exec("SELECT amount_ugx FROM cashier_movements WHERE session_id=? AND movement_type='closing_count' ORDER BY created_at DESC LIMIT 1",[sessionId])[0];
+     const cashCountedUgx=latestCount?Number(latestCount.amount_ugx):null;
+     const cashDiscrepancyUgx=cashCountedUgx===null?null:cashCountedUgx-cashExpectedUgx;
+     const today=now().slice(0,10);
+     const businessDay=exec("SELECT COUNT(CASE WHEN status NOT IN ('void','combined') THEN 1 END) AS order_count,COUNT(CASE WHEN status='settled' THEN 1 END) AS paid_order_count,COUNT(CASE WHEN status='pending' THEN 1 END) AS pending_order_count,COALESCE(SUM(CASE WHEN status='settled' THEN total_ugx ELSE 0 END),0) AS sales_ugx FROM orders WHERE substr(occurred_at,1,10)=? AND (?=1 OR cashier_employee_id=?)",[today,admin?1:0,actor.id])[0];
+     const closedSessions=exec("SELECT COUNT(*) AS count FROM cashier_sessions WHERE status='closed' AND substr(ended_at,1,10)=? AND (?=1 OR employee_id=?)",[today,admin?1:0,actor.id])[0].count;
+     return result(200,{ok:true,session,totals,paymentMethods,businessDay,closedSessions,cashMovements:movements,cashExpectedUgx,cashCountedUgx,cashDiscrepancyUgx,cashRefundsUgx:cashRefunds,cashPayoutsUgx:cashPayouts});
+    }
     if(action==="reports"){
      const today=now().slice(0,10);
      const sums=exec("SELECT COUNT(*) AS order_count,SUM(CASE WHEN status='settled' THEN 1 ELSE 0 END) AS paid_order_count,SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending_order_count,COALESCE(SUM(CASE WHEN status NOT IN ('void','combined') THEN total_ugx ELSE 0 END),0) AS sales_ugx,COALESCE(SUM(amount_paid_ugx),0) AS collected_ugx,COALESCE(SUM(balance_ugx),0) AS outstanding_ugx FROM orders WHERE substr(occurred_at,1,10)=? AND (?=1 OR cashier_employee_id=?)",[today,admin?1:0,actor.id])[0];
@@ -181,7 +201,9 @@ function createLocalStore({userDataPath}) {
     }
     if(action==="close-cashier"){
      const s=exec("SELECT * FROM cashier_sessions WHERE status='open' LIMIT 1")[0];if(!s||(!admin&&s.employee_id!==actor.id))return fail(409,"No cashier session you can close");
-     run("UPDATE cashier_sessions SET status='closed',ended_at=? WHERE id=?",[now(),s.id]);audit(actor,"CASHIER_SESSION_CLOSED","cashier_session",s.id);persist();return result(200,{ok:true});
+     const count=exec("SELECT id FROM cashier_movements WHERE session_id=? AND movement_type='closing_count' ORDER BY created_at DESC LIMIT 1",[s.id])[0];
+     if(!count)return fail(409,"Record the closing cash count before closing this session");
+     run("UPDATE cashier_sessions SET status='closed',ended_at=? WHERE id=?",[now(),s.id]);audit(actor,"CASHIER_SESSION_CLOSED","cashier_session",s.id);persist();return result(200,{ok:true,sessionId:s.id});
     }
     if(action==="create-order"){
      if(!Array.isArray(body.items)||!body.items.length||body.items.length>40)return fail(400,"Add between 1 and 40 order items");
@@ -261,7 +283,7 @@ function createLocalStore({userDataPath}) {
     if(action==="create-payout"){
      if(!safeInt(body.amount)||body.amount<1||String(body.reason||"").trim().length<3)return fail(400,"Enter a payout amount and reason");
      const session=exec("SELECT id FROM cashier_sessions WHERE status='open' AND employee_id=?",[actor.id])[0];if(!session)return fail(409,"Open a cashier session before recording a payout");
-     const pid=id();run("INSERT INTO payouts VALUES(?,?,?,?,?,?)",[pid,body.amount,String(body.reason).trim(),String(body.paidTo||"").trim()||null,actor.id,now()]);
+     const pid=id();run("INSERT INTO payouts VALUES(?,?,?,?,?,?,?)",[pid,session.id,body.amount,String(body.reason).trim(),String(body.paidTo||"").trim()||null,actor.id,now()]);
      audit(actor,"PAYOUT_RECORDED","payout",pid,{amountUgx:body.amount,reason:body.reason});persist();return result(201,{ok:true,payoutId:pid});
     }
     if(action==="cash-movement"){
