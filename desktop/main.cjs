@@ -41,6 +41,6 @@ app.whenReady().then(async()=>{
  const localUrl=new URL("http://127.0.0.1:"+address.port+"/pos.html");
  await createWindow(localUrl);
  app.on("activate",async()=>{if(BrowserWindow.getAllWindows().length===0)await createWindow(localUrl);});
-}).catch(error=>{console.error("Salon De Styles failed to start:",error);app.quit();});
+}).catch(error=>{console.error("Salon De Styles failed to start:",error);dialog.showErrorBox("Salon De Styles could not start",String(error?.message||error));app.quit();});
 app.on("before-quit",()=>{if(localServer)localServer.close();});
 app.on("window-all-closed",()=>{if(process.platform!=="darwin")app.quit();});
