@@ -71,7 +71,7 @@ test("Electron local API completes owner login and an offline sale without a hos
       headers: { Cookie: cookie, Accept: "text/csv" }
     });
     assert.equal(csvResponse.status, 200);
-    assert.match(csvResponse.headers.get("content-type"), /text\\/csv/);
+    assert.ok(csvResponse.headers.get("content-type").includes("text/csv"));
     assert.match(await csvResponse.text(), /Order number/);
   } finally {
     server.closeAllConnections?.();
