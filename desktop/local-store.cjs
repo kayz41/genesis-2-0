@@ -27,12 +27,13 @@ CREATE TABLE IF NOT EXISTS auth_sessions(token_hash TEXT PRIMARY KEY,employee_id
 CREATE TABLE IF NOT EXISTS service_categories(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,active INTEGER NOT NULL DEFAULT 1,sort_order INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS services(id TEXT PRIMARY KEY,category_id TEXT REFERENCES service_categories(id),name TEXT NOT NULL UNIQUE,price_ugx INTEGER NOT NULL CHECK(price_ugx>=0),prompt_for_price INTEGER NOT NULL DEFAULT 0,prompt_for_quantity INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS stylists(id TEXT PRIMARY KEY,display_name TEXT NOT NULL UNIQUE,active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS products(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,sku TEXT UNIQUE,price_ugx INTEGER NOT NULL CHECK(price_ugx>=0),cost_ugx INTEGER NOT NULL DEFAULT 0,quantity INTEGER NOT NULL DEFAULT 0 CHECK(quantity>=0),reorder_level INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS salon_settings(singleton INTEGER PRIMARY KEY CHECK(singleton=1),salon_name TEXT NOT NULL,address TEXT,city TEXT,region TEXT,phone_number TEXT);
 CREATE TABLE IF NOT EXISTS system_settings(singleton INTEGER PRIMARY KEY CHECK(singleton=1),settings TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cashier_sessions(id TEXT PRIMARY KEY,employee_id TEXT NOT NULL REFERENCES employees(id),employee_name_snapshot TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT,status TEXT NOT NULL CHECK(status IN ('open','closed')));
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_cashier ON cashier_sessions(status) WHERE status='open';
 CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,order_number TEXT NOT NULL UNIQUE,ticket_number TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('pending','settled','void','combined')),cashier_employee_id TEXT REFERENCES employees(id),cashier_name_snapshot TEXT NOT NULL,cashier_session_id TEXT REFERENCES cashier_sessions(id),customer_id TEXT REFERENCES customers(id),subtotal_ugx INTEGER NOT NULL,gratuity_ugx INTEGER NOT NULL,total_ugx INTEGER NOT NULL,amount_paid_ugx INTEGER NOT NULL DEFAULT 0,balance_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL DEFAULT 0,payment_summary TEXT,payment_reference TEXT,void_reason TEXT,voided_at TEXT,occurred_at TEXT NOT NULL,created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS order_items(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),service_id TEXT REFERENCES services(id),service_name_snapshot TEXT NOT NULL,category_name_snapshot TEXT,unit_price_ugx INTEGER NOT NULL,quantity INTEGER NOT NULL,line_total_ugx INTEGER NOT NULL,stylist_id TEXT REFERENCES stylists(id),stylist_name_snapshot TEXT);
+CREATE TABLE IF NOT EXISTS order_items(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),service_id TEXT REFERENCES services(id),product_id TEXT REFERENCES products(id),service_name_snapshot TEXT NOT NULL,category_name_snapshot TEXT,unit_price_ugx INTEGER NOT NULL,quantity INTEGER NOT NULL,line_total_ugx INTEGER NOT NULL,stylist_id TEXT REFERENCES stylists(id),stylist_name_snapshot TEXT);
 CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,tendered_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL,method TEXT NOT NULL,reference TEXT,received_by_employee_id TEXT REFERENCES employees(id),received_by_name_snapshot TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS refunds(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,method TEXT NOT NULL,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS payouts(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES cashier_sessions(id),amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,paid_to TEXT,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS commission_ledger(id TEXT PRIMARY KEY,order_id TEXT N
 CREATE UNIQUE INDEX IF NOT EXISTS commission_rule_scope_unique ON commission_rules(service_id,ifnull(stylist_id,'')) WHERE active=1;
 CREATE TABLE IF NOT EXISTS inventory_items(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,sku TEXT,quantity REAL NOT NULL DEFAULT 0,unit TEXT NOT NULL DEFAULT 'unit',reorder_level REAL NOT NULL DEFAULT 0,cost_ugx INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS stock_movements(id TEXT PRIMARY KEY,item_id TEXT NOT NULL REFERENCES inventory_items(id),quantity_delta REAL NOT NULL,reason TEXT NOT NULL,actor_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS product_stock_movements(id TEXT PRIMARY KEY,product_id TEXT NOT NULL REFERENCES products(id),quantity_delta INTEGER NOT NULL,reason TEXT NOT NULL,actor_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT,phone TEXT,email TEXT,notes TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS appointments(id TEXT PRIMARY KEY,customer_id TEXT REFERENCES customers(id),stylist_id TEXT REFERENCES stylists(id),service_id TEXT REFERENCES services(id),starts_at TEXT NOT NULL,ends_at TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'booked',notes TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cashier_movements(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES cashier_sessions(id),employee_id TEXT REFERENCES employees(id),movement_type TEXT NOT NULL CHECK(movement_type IN ('opening_float','cash_in','cash_out','closing_count')),amount_ugx INTEGER NOT NULL CHECK(amount_ugx>=0),reason TEXT NOT NULL,created_at TEXT NOT NULL);
@@ -153,7 +155,8 @@ function createLocalStore({userDataPath}) {
      const salon=exec("SELECT salon_name,address,city,region,phone_number FROM salon_settings WHERE singleton=1")[0]||null;
      const system=exec("SELECT settings FROM system_settings WHERE singleton=1")[0];
      const customers=exec("SELECT id,first_name,last_name,phone FROM customers ORDER BY last_name,first_name LIMIT 1000");
-     return result(200,{ok:true,services,stylists,categories,customers,cashierSession,settings:salon,systemSettings:system?JSON.parse(system.settings):null});
+     const products=exec("SELECT id,name,sku,price_ugx,quantity FROM products WHERE active=1 AND quantity>0 ORDER BY name");
+     return result(200,{ok:true,services,stylists,categories,customers,products,cashierSession,settings:salon,systemSettings:system?JSON.parse(system.settings):null});
     }
     if(action==="orders"){
      const orders=exec("SELECT * FROM orders WHERE (?=1 OR cashier_employee_id=?) ORDER BY occurred_at DESC LIMIT ?",[admin?1:0,actor.id,Math.min(200,Math.max(1,Number(u.searchParams.get("limit"))||50))]);
@@ -359,6 +362,7 @@ function createLocalStore({userDataPath}) {
   if(!hasColumn("employees","must_change_pin"))run("ALTER TABLE employees ADD COLUMN must_change_pin INTEGER NOT NULL DEFAULT 0");
   if(!hasColumn("payouts","session_id"))run("ALTER TABLE payouts ADD COLUMN session_id TEXT REFERENCES cashier_sessions(id)");
   if(!hasColumn("orders","customer_id"))run("ALTER TABLE orders ADD COLUMN customer_id TEXT REFERENCES customers(id)");
+  if(!hasColumn("order_items","product_id"))run("ALTER TABLE order_items ADD COLUMN product_id TEXT REFERENCES products(id)");
   if(!exec("SELECT id FROM employees LIMIT 1").length){
    const eid=id();run("INSERT INTO employees(id,first_name,last_name,role,is_owner,must_change_pin,pin_hash,active,permissions,created_at) VALUES(?,?,?,'admin',1,1,?,1,'{}',?)",[eid,"Salon","Administrator",hashPin("1"),now()]);
    audit(null,"DEFAULT_OWNER_CREATED","employee",eid,{temporaryPin:true});
