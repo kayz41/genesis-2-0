@@ -73,6 +73,14 @@ function createLocalStore({userDataPath}) {
   let p={};try{p=JSON.parse(e.permissions||"{}")}catch{}
   return Object.fromEntries(AREAS.map(a=>[a,p[a]===true]));
  };
+ const cashAvailable=sessionId=>{
+  const m=exec("SELECT movement_type,SUM(amount_ugx) AS amount FROM cashier_movements WHERE session_id=? GROUP BY movement_type",[sessionId]);
+  const amount=kind=>Number(m.find(x=>x.movement_type===kind)?.amount||0);
+  const sales=Number(exec("SELECT COALESCE(SUM(p.amount_ugx),0) AS amount FROM payments p JOIN orders o ON o.id=p.order_id WHERE o.cashier_session_id=? AND p.method='Cash' AND o.status NOT IN ('void','combined')",[sessionId])[0].amount||0);
+  const refunds=Number(exec("SELECT COALESCE(SUM(r.amount_ugx),0) AS amount FROM refunds r JOIN orders o ON o.id=r.order_id WHERE o.cashier_session_id=? AND r.method='Cash'",[sessionId])[0].amount||0);
+  const payouts=Number(exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM payouts WHERE session_id=?",[sessionId])[0].amount||0);
+  return amount("opening_float")+sales+amount("cash_in")-amount("cash_out")-refunds-payouts;
+ };
  const result=(status,body,headers={})=>({status,body,headers});
  const fail=(status,error)=>result(status,{ok:false,error});
  const handle=async ({method,url,headers={},body={}})=>{
@@ -306,6 +314,7 @@ function createLocalStore({userDataPath}) {
     if(action==="create-payout"){
      if(!safeInt(body.amount)||body.amount<1||String(body.reason||"").trim().length<3)return fail(400,"Enter a payout amount and reason");
      const session=exec("SELECT id FROM cashier_sessions WHERE status='open' AND employee_id=?",[actor.id])[0];if(!session)return fail(409,"Open a cashier session before recording a payout");
+     if(body.amount>cashAvailable(session.id))return fail(409,"Payout exceeds the expected cash available in the drawer");
      const pid=id();run("INSERT INTO payouts VALUES(?,?,?,?,?,?,?)",[pid,session.id,body.amount,String(body.reason).trim(),String(body.paidTo||"").trim()||null,actor.id,now()]);
      audit(actor,"PAYOUT_RECORDED","payout",pid,{amountUgx:body.amount,reason:body.reason});persist();return result(201,{ok:true,payoutId:pid});
     }
@@ -314,6 +323,8 @@ function createLocalStore({userDataPath}) {
      if(!session)return fail(409,"Open your cashier session first");
      const kinds=["opening_float","cash_in","cash_out","closing_count"];
      if(!kinds.includes(body.movementType)||!safeInt(body.amount)||String(body.reason||"").trim().length<2)return fail(400,"Enter a valid cash movement");
+     if(body.movementType==="opening_float"&&exec("SELECT id FROM cashier_movements WHERE session_id=? AND movement_type='opening_float'",[session.id]).length)return fail(409,"Opening float has already been recorded for this session");
+     if(body.movementType==="cash_out"&&body.amount>cashAvailable(session.id))return fail(409,"Cash-out exceeds the expected cash available in the drawer");
      const mid=id();run("INSERT INTO cashier_movements VALUES(?,?,?,?,?,?,?)",[mid,session.id,actor.id,body.movementType,body.amount,String(body.reason).trim(),now()]);
      audit(actor,"CASH_MOVEMENT_RECORDED","cashier_session",session.id,{movementType:body.movementType,amountUgx:body.amount});persist();return result(201,{ok:true,movementId:mid});
     }
