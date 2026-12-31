@@ -19,35 +19,40 @@ The local database file is:
 
 The exact parent folder is controlled by Electron's `app.getPath("userData")`. Keep regular backups of this file. Do not delete it when reinstalling or updating the application.
 
-## Implemented local foundation
+## Implemented local workflows
 
-- Local SQLite database initialization and persistence.
-- Local owner authentication, salted PIN hashes, session cookies and role-based access checks.
-- Employee creation and access updates through the local owner API.
-- Service categories, services, retail product catalogue and stylist catalogue management.
-- Cashier session open/close.
-- Order creation, line snapshots, split tender payments, recorded refunds with refundable-balance limits, and unpaid-order void protection.
-- Local reports and audit events.
-- Customer records linked to sales for visit history, appointment booking with stylist-conflict checks, employee time clock, consumable inventory and retail stock adjustments.
-- Cashier opening float, cash-in/cash-out movements, expected-versus-counted closing reconciliation, payout ledger and closeout gate.
-- Stylist commission rules, earned commission ledger, proportional refund reversals and capped commission payouts.
+- Local SQLite database initialization, schema migrations and on-disk persistence.
+- Local owner/staff authentication, salted scrypt PIN hashes, HttpOnly session cookies, PIN-change enforcement, failed-attempt lockout and role/permission checks.
+- Employee creation, role changes, activation/deactivation, PIN assignment/revocation and function permissions.
+- Service categories, services, stylists and retail product catalogue management.
+- Cashier session open/close, opening float, cash-in/cash-out, expected cash, closing count, over/short calculation and closeout gate.
+- Order creation, customer assignment, line snapshots, split and combined unpaid orders, split tender payments, recorded refunds with refundable-balance limits, and unpaid-order void protection.
+- Customer records and settled-sale visit/spend history.
+- Appointment booking, stylist conflict checks and appointment status updates.
+- Employee time clock.
+- Retail stock deduction/restoration and separate consumable inventory movement ledger.
+- Stylist commission rules, commission accrual after full payment, proportional refund reversals and capped commission payouts.
+- Reports, payment-method summaries, cashier summaries and audit events.
 - Native Windows save/open dialogs for database backup and integrity-checked restore.
-- Automated tests for fresh owner login and core offline POS transaction flow.
+- Automated tests covering local server routing, authentication, owner protection, lockout, sales, payments, cashier reconciliation, refunds, inventory, appointments, customer history, commissions and backup/restore.
 
-## Not yet production-complete
+## Remaining release gates
 
-This milestone is the local foundation, not a declaration that every salon workflow is complete. The following still require implementation and acceptance testing before live use:
+The local foundation is not yet a claim of production readiness. Before live salon use, verify these remaining items:
 
-- Refund and payout screens, reconciliation with opening/closing cash amounts.
-- Inventory management screens and stock movement controls.
-- Customer profiles and appointments/scheduling screens.
-- Commission calculations and commission ledger.
-- Native printer discovery, drawer kick and real payment-provider integrations.
-- Verified backup/restore workflow and disaster-recovery test.
-- PIN attempt throttling/lockout policy, richer session-expiry UX and role-specific acceptance testing.
-- Windows installer build, clean-machine installation and offline acceptance tests.
+- Complete the current Windows CI run: automated tests, JavaScript syntax checks and NSIS installer packaging must all pass.
+- Install the resulting installer on the target Windows machine and verify first-run owner login with temporary PIN `1`, mandatory PIN change, logout and offline relogin.
+- Perform an end-to-end salon acceptance run: create staff, services and stylists; open a cashier shift; create and split-tender a sale; print a receipt; record cash movements; reconcile and close the shift; verify reports and audit history.
+- Test backup, restore and reopening the restored database on the target machine.
+- Validate the actual receipt printer, paper width, cutter and any cash-drawer kick hardware. Current receipt printing uses the Windows/browser print flow; physical drawer kick is not implemented.
+- Mobile-money and card payments are currently recorded manually. Do not treat them as provider-integrated or automatically verified.
+- Gift-card issue, redemption and balance tracking are not implemented.
+- A single workstation owns its local SQLite file. Multi-terminal shared database access/synchronization is not implemented; do not share the SQLite file over a network drive.
+- If the salon needs a data migration from ZeusPOS, perform a separate authorized export/import with record counts, financial reconciliation and a verified backup. The schema inventory alone is not a migration.
 
-The ZeusPOS database remains a read-only workflow reference. No Zeus credentials, password values, or production records are copied into this local database.
+## Data protection
+
+The local database is private to the current Windows user profile. Keep regular backups and do not delete the user-data folder during updates or reinstallations. The ZeusPOS database remains a read-only workflow reference; no Zeus credentials, password values or production records are copied into this local database.
 
 ## Build and test on Windows
 
