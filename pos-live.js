@@ -14,7 +14,7 @@ function text(id,v){if($(id))$(id).textContent=v??"";}
 function can(a){return !!S.access[a]||!!S.employee?.isOwner||S.employee?.role==="admin";}
 function top(){text("topStaff",S.employee?S.employee.firstName+" "+S.employee.lastName+" · "+S.employee.role.toUpperCase():"Not signed in");}
 function legacyOrder(o){return {dbId:o.id,id:o.order_number,customerId:o.customer_id||null,time:new Date(o.occurred_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}),date:new Date(o.occurred_at).toLocaleDateString(),cashier:o.cashier_name_snapshot,total:Number(o.total_ugx),amountPaid:Number(o.amount_paid_ugx),balance:Number(o.balance_ugx),status:String(o.status).toUpperCase(),payment:o.payment_summary||"Unpaid",reference:o.payment_reference||"",sessionId:o.cashier_session_id,lines:(o.items||[]).map(i=>({itemId:i.id,service:i.service,qty:Number(i.quantity),price:Number(i.lineTotal)/Math.max(1,Number(i.quantity)),barber:i.stylist||"Unassigned"}))};}
-async function bootstrap(){const b=await api("/api/pos?action=bootstrap");S.services=b.services||[];S.stylists=b.stylists||[];S.categories=b.categories||[];S.customers=b.customers||[];S.session=b.cashierSession||null;S.settings=b.settings||null;S.systemSettings=b.systemSettings||null;document.documentElement.style.setProperty("--receipt-width",(S.systemSettings?.paperWidthMm||80)+"mm");barbers=S.stylists.map(x=>x.display_name);services=S.services.map(x=>({id:x.id,name:x.name,category:x.category_name||"General",price:Number(x.price_ugx)}));if($("orderCustomer"))$("orderCustomer").innerHTML='<option value="">Walk-in customer</option>'+S.customers.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.first_name+" "+(x.last_name||"")+" · "+(x.phone||""))+'</option>').join("");}
+async function bootstrap(){const b=await api("/api/pos?action=bootstrap");S.services=b.services||[];S.stylists=b.stylists||[];S.categories=b.categories||[];S.customers=b.customers||[];S.products=b.products||[];S.session=b.cashierSession||null;S.settings=b.settings||null;S.systemSettings=b.systemSettings||null;document.documentElement.style.setProperty("--receipt-width",(S.systemSettings?.paperWidthMm||80)+"mm");barbers=S.stylists.map(x=>x.display_name);services=S.services.map(x=>({id:x.id,name:x.name,category:x.category_name||"General",price:Number(x.price_ugx)}));if($("orderCustomer"))$("orderCustomer").innerHTML='<option value="">Walk-in customer</option>'+S.customers.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.first_name+" "+(x.last_name||"")+" · "+(x.phone||""))+'</option>').join("");}
 async function ordersLoad(){const b=await api("/api/pos?action=orders&limit=200");S.orders=(b.orders||[]).map(legacyOrder);orders=S.orders;}
 function main(){text("menuSessionTitle",S.employee?(S.session?"Cashier session open · ":"Signed in · ")+S.employee.firstName+" "+S.employee.lastName:"No cashier signed in");text("menuSessionDetail",S.session?"Session opened "+new Date(S.session.started_at).toLocaleString():"Sign in to open a cashier session.");text("orderCashier",S.session?"Session open · "+(S.employee?.firstName||""):"No open cashier session");}
 function view(id){document.querySelectorAll(".view").forEach(v=>v.classList.toggle("active",v.id===id));}
@@ -139,8 +139,17 @@ async function logout(){
 }
 function catalog(){
  const host=$("addMen")?.parentElement;if(!host)return;
- host.innerHTML=S.services.length?S.services.map(s=>'<button class="servicebtn" data-service="'+esc(s.id)+'"><b>'+esc(s.name)+'</b><small>'+esc(s.category_name||"General")+'</small><strong>'+cash(s.price_ugx)+'</strong></button>').join(""):'<div class="empty">No active services. Add them in Back Office.</div>';
+ const serviceHtml=S.services.map(s=>'<button class="servicebtn" data-service="'+esc(s.id)+'"><b>'+esc(s.name)+'</b><small>'+esc(s.category_name||"General")+'</small><strong>'+cash(s.price_ugx)+'</strong></button>').join("");
+ const productHtml=S.products.map(p=>'<button class="servicebtn productbtn" data-product="'+esc(p.id)+'"><b>'+esc(p.name)+'</b><small>Retail · '+esc(p.quantity)+' in stock</small><strong>'+cash(p.price_ugx)+'</strong></button>').join("");
+ host.innerHTML=serviceHtml+productHtml||'<div class="empty">Add services or retail products in Back Office.</div>';
  host.querySelectorAll("[data-service]").forEach(b=>b.onclick=()=>addLineLive(b.dataset.service));
+ host.querySelectorAll("[data-product]").forEach(b=>b.onclick=()=>addProductLine(b.dataset.product));
+}
+function addProductLine(id){
+ const p=S.products.find(x=>x.id===id);if(!p)return;
+ if(p.quantity<1){alert("This product is out of stock.");return;}
+ S.lines.push({service:p.name,serviceId:null,productId:p.id,price:Number(p.price_ugx),qty:1,stylistId:null,barber:"Retail"});
+ lines=S.lines;renderLines();
 }
 function addLineLive(id){
  const s=S.services.find(x=>x.id===id);if(!s)return;
@@ -161,7 +170,7 @@ function renderLines(){
 async function saveOrder(){
  if(!S.lines.length){alert("Add at least one service.");return;}
  try{
-  const b=await api("/api/pos",{action:"create-order",items:S.lines.map(l=>({serviceId:l.serviceId,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price})),customerId:$("orderCustomer")?.value||null,paymentReference:$("paymentRef").value.trim()});
+  const b=await api("/api/pos",{action:"create-order",items:S.lines.map(l=>({serviceId:l.serviceId,productId:l.productId||null,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price})),customerId:$("orderCustomer")?.value||null,paymentReference:$("paymentRef").value.trim()});
   const o={id:b.order.orderNumber,dbId:b.order.id,time:new Date().toLocaleTimeString(),date:new Date().toLocaleDateString(),cashier:staff,total:b.order.totalUgx,amountPaid:0,balance:b.order.balanceUgx,status:"PENDING",payment:"Unpaid",reference:$("paymentRef").value.trim(),lines:S.lines.map(l=>({...l}))};
   S.lines=[];lines=[];await ordersLoad();lastOrder=o;$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");renderLines();
  }catch(e){alert(e.message);}
