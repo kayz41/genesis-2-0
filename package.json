@@ -13,7 +13,8 @@
     "desktop:dir": "electron-builder --dir"
   },
   "dependencies": {
-    "@neondatabase/serverless": "1.2.1"
+    "@neondatabase/serverless": "1.2.1",
+    "sql.js": "^1.13.0"
   },
   "devDependencies": {
     "electron": "^39.0.0",
