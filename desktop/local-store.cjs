@@ -358,9 +358,22 @@ function createLocalStore({userDataPath}) {
      const {orderId,amount,tendered,method}=body;if(!safeInt(amount)||amount<1||!safeInt(tendered)||tendered<amount||!METHODS.includes(method))return fail(400,"Invalid payment details");
      const o=exec("SELECT * FROM orders WHERE id=?",[orderId])[0];if(!o||o.status==="void"||o.balance_ugx<amount)return fail(409,"Order not found or balance changed");
      const change=method==="Cash"?tendered-amount:0,remaining=o.balance_ugx-amount;
+     let giftCard=null;
+     if(method==="Gift Card"){
+      const code=String(body.reference||"").replace(/\\s+/g,"").toUpperCase();
+      if(!/^[A-Z0-9-]{8,40}$/.test(code))return fail(400,"Enter the gift-card code");
+      const codeHash=crypto.createHash("sha256").update(code).digest("hex");
+      giftCard=exec("SELECT * FROM gift_cards WHERE code_hash=? AND status='active'",[codeHash])[0];
+      if(!giftCard||giftCard.balance_ugx<amount)return fail(409,"Gift card is invalid, disabled or has insufficient balance");
+     }
      db.run("BEGIN IMMEDIATE");try{
-     run("UPDATE orders SET amount_paid_ugx=amount_paid_ugx+?,balance_ugx=?,change_ugx=change_ugx+?,status=?,payment_summary=?,payment_reference=COALESCE(?,payment_reference) WHERE id=?",[amount,remaining,change,remaining===0?"settled":"pending",method,body.reference||null,orderId]);
-     run("INSERT INTO payments VALUES(?,?,?,?,?,?,?,?,?,?)",[id(),orderId,amount,tendered,change,method,body.reference||null,actor.id,nameOf(actor),now()]);
+     if(giftCard){
+      run("UPDATE gift_cards SET balance_ugx=balance_ugx-?,status=CASE WHEN balance_ugx-?=0 THEN 'redeemed' ELSE 'active' END,updated_at=? WHERE id=? AND balance_ugx>=?",[amount,amount,now(),giftCard.id,amount]);
+      if(exec("SELECT changes() AS changed")[0].changed!==1)throw new Error("Gift-card balance changed; retry payment");
+     }
+     const paymentReference=giftCard?"Gift card ••••"+giftCard.code_last4:(body.reference||null);
+     run("UPDATE orders SET amount_paid_ugx=amount_paid_ugx+?,balance_ugx=?,change_ugx=change_ugx+?,status=?,payment_summary=?,payment_reference=COALESCE(?,payment_reference) WHERE id=?",[amount,remaining,change,remaining===0?"settled":"pending",method,paymentReference,orderId]);
+     run("INSERT INTO payments VALUES(?,?,?,?,?,?,?,?,?,?)",[id(),orderId,amount,tendered,change,method,paymentReference,actor.id,nameOf(actor),now()]);
      if(remaining===0)run("UPDATE commission_ledger SET status='earned' WHERE order_id=? AND status='pending'",[orderId]);
      audit(actor,"PAYMENT_RECEIVED","order",orderId,{amount,method});db.run("COMMIT");persist();return result(201,{ok:true,order:exec("SELECT * FROM orders WHERE id=?",[orderId])[0]});
      }catch(error){db.run("ROLLBACK");throw error;}
