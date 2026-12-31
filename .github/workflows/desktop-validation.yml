@@ -41,6 +41,7 @@ jobs:
           $ProductionAuditExit = $LASTEXITCODE
           Get-Content npm-audit-production.json -Raw
           Write-Host "Production npm audit exit code: $ProductionAuditExit"
+          if ($ProductionAuditExit -ne 0) { exit $ProductionAuditExit }
           exit 0
       - name: Run automated tests
         run: npm test
