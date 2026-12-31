@@ -1,29 +1,58 @@
-# Project Genesis Windows desktop
+# Salon De Styles Windows desktop
 
-The Electron application now serves the Reception POS files from the installed application on a loopback-only local HTTP server. This means the POS interface itself is packaged with the Windows application instead of being loaded from a remote website.
+The desktop application runs its interface and business API locally. Normal login, catalogue, cashier sessions, orders and payments are stored in an application-owned SQLite database under Electron's per-user `userData` directory. The desktop path does not proxy requests to Vercel and does not require Neon or an internet connection for these implemented local workflows.
 
-## Backend connectivity
+## First launch
 
-At this milestone, authenticated API requests under `/api/*` are securely proxied from the local app to the configured Genesis HTTPS backend. The backend remains responsible for authorization, sessions, and Neon database access. An internet connection is therefore still required for live data and transactions.
+A fresh local database creates a temporary owner account:
 
-The default backend is the Genesis Preview project. It is for development and validation only:
+- User: Salon Administrator
+- Initial PIN: `1`
 
-`https://genesis-preview-xi.vercel.app`
+Change this PIN immediately after first sign-in using the owner PIN management workflow. Staff PINs are stored as salted scrypt hashes. The database is private to the current Windows user profile; it is not the ZeusPOS database.
 
-Set `GENESIS_APP_URL` to another trusted Genesis backend origin when testing a separate environment. Do not put database credentials in the desktop application.
+## Local data
 
-## Current limitations
+The local database file is:
 
-- Offline transaction storage and synchronization are not implemented yet.
-- Receipt printing currently uses the existing POS/browser print flow; native printer discovery is a later milestone.
-- Payment provider integrations must be validated against real provider credentials before production use.
-- The production Neon branch must be provisioned with the Genesis schema and configured safely before the desktop app is used for live salon operations.
+`%APPDATA%\Salon De Styles\salon-de-styles.sqlite`
 
-## Build
+The exact parent folder is controlled by Electron's `app.getPath("userData")`. Keep regular backups of this file. Do not delete it when reinstalling or updating the application.
+
+## Implemented local foundation
+
+- Local SQLite database initialization and persistence.
+- Local owner authentication, salted PIN hashes, session cookies and role-based access checks.
+- Employee creation and access updates through the local owner API.
+- Service categories, services and stylist catalogue management.
+- Cashier session open/close.
+- Order creation, line snapshots, split tender payments and unpaid-order void protection.
+- Local reports and audit events.
+- Automated tests for fresh owner login and core offline POS transaction flow.
+
+## Not yet production-complete
+
+This milestone is the local foundation, not a declaration that every salon workflow is complete. The following still require implementation and acceptance testing before live use:
+
+- Refund and payout screens, reconciliation with opening/closing cash amounts.
+- Inventory management screens and stock movement controls.
+- Customer profiles and appointments/scheduling screens.
+- Commission calculations and commission ledger.
+- Native printer discovery, drawer kick and real payment-provider integrations.
+- Verified backup/restore workflow and disaster-recovery test.
+- Full owner/staff PIN management UX, lockout/rate limiting and session expiry UX.
+- Windows installer build, clean-machine installation and offline acceptance tests.
+
+The ZeusPOS database remains a read-only workflow reference. No Zeus credentials, password values, or production records are copied into this local database.
+
+## Build and test on Windows
+
+Run from the repository root in PowerShell:
 
 ```powershell
 npm install
 npm test
-npm run desktop
 npm run desktop:dist:win
 ```
+
+The Windows installer is written to `release\`. Keep the previous installer until the replacement is installed and verified.
