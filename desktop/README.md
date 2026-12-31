@@ -26,8 +26,11 @@ The exact parent folder is controlled by Electron's `app.getPath("userData")`. K
 - Employee creation and access updates through the local owner API.
 - Service categories, services and stylist catalogue management.
 - Cashier session open/close.
-- Order creation, line snapshots, split tender payments and unpaid-order void protection.
+- Order creation, line snapshots, split tender payments, recorded refunds with refundable-balance limits, and unpaid-order void protection.
 - Local reports and audit events.
+- Customer records, appointment booking with stylist-conflict checks, employee time clock, inventory records and stock adjustments.
+- Cashier cash-movement records and payout ledger.
+- Native Windows save/open dialogs for database backup and integrity-checked restore.
 - Automated tests for fresh owner login and core offline POS transaction flow.
 
 ## Not yet production-complete
