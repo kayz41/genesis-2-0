@@ -180,7 +180,7 @@ async function saveOrder(){
  try{
   const b=await api("/api/pos",{action:"create-order",items:S.lines.map(l=>({serviceId:l.serviceId,productId:l.productId||null,quantity:l.qty,stylistId:l.stylistId,unitPrice:l.price})),customerId:$("orderCustomer")?.value||null,paymentReference:$("paymentRef").value.trim()});
   const o={id:b.order.orderNumber,dbId:b.order.id,time:new Date().toLocaleTimeString(),date:new Date().toLocaleDateString(),cashier:staff,total:b.order.totalUgx,amountPaid:0,balance:b.order.balanceUgx,status:"PENDING",payment:"Unpaid",reference:$("paymentRef").value.trim(),lines:S.lines.map(l=>({...l}))};
-  S.lines=[];lines=[];await ordersLoad();lastOrder=o;$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");renderLines();
+  S.lines=[];lines=[];await bootstrap();await ordersLoad();lastOrder=o;$("receiptPrint").innerHTML=buildReceipt(o,1);$("receiptModal").classList.add("open");renderLines();
  }catch(e){alert(e.message);}
 }
 function recall(){
