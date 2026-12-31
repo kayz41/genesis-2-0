@@ -63,6 +63,7 @@ test("desktop local server rejects unsupported files and path traversal", async 
   try {
     assert.equal((await fetch(running.origin + "/../../etc/passwd")).status, 404);
     assert.equal((await fetch(running.origin + "/secret.txt")).status, 404);
+    assert.equal((await fetch(running.origin + "/api/health", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://evil.example" }, body: "{}" })).status, 403);
   } finally {
     await running.close();
     fs.rmSync(root, { recursive: true, force: true });
