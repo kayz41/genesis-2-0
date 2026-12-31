@@ -345,7 +345,7 @@ function createLocalStore({userDataPath}) {
        if(rule){const commission=Math.floor(l.total*rule.rate_basis_points/10000)+rule.flat_ugx*l.quantity;if(commission>0)run("INSERT INTO commission_ledger VALUES(?,?,?,?,?,'accrual','pending',?)",[id(),oid,lineId,l.stylist.id,commission,now()]);}
       }
      }
-     audit(actor,"ORDER_CREATED","order",oid,{orderNumber:ref,totalUgx:total});db.run("COMMIT");persist();return result(201,{ok:true,order:{id:oid,orderNumber:ref,ticketNumber:ref,status:"pending",subtotalUgx:subtotal,gratuityUgx:gratuity,totalUgx:total,balanceUgx:total}});
+     audit(actor,"ORDER_CREATED","order",oid,{orderNumber:ref,subtotalUgx:subtotal,discountUgx:discount,discountReason:discountReason||null,totalUgx:total});db.run("COMMIT");persist();return result(201,{ok:true,order:{id:oid,orderNumber:ref,ticketNumber:ref,status:"pending",subtotalUgx:subtotal,discountUgx:discount,gratuityUgx:gratuity,totalUgx:total,balanceUgx:total}});
      }catch(error){db.run("ROLLBACK");throw error;}
     }
     if(action==="add-payment"){
