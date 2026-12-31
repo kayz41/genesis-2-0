@@ -21,7 +21,7 @@ const verifyPin = (pin,encoded) => {
 };
 const schema = `
 PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS employees(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('cashier','admin')),is_owner INTEGER NOT NULL DEFAULT 0,pin_hash TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1,permissions TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS employees(id TEXT PRIMARY KEY,first_name TEXT NOT NULL,last_name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('cashier','admin')),is_owner INTEGER NOT NULL DEFAULT 0,pin_hash TEXT,active INTEGER NOT NULL DEFAULT 1,permissions TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_owner ON employees(is_owner) WHERE is_owner=1 AND active=1;
 CREATE TABLE IF NOT EXISTS auth_sessions(token_hash TEXT PRIMARY KEY,employee_id TEXT NOT NULL REFERENCES employees(id),expires_at TEXT NOT NULL,revoked_at TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS service_categories(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,active INTEGER NOT NULL DEFAULT 1,sort_order INTEGER NOT NULL DEFAULT 0);
@@ -74,6 +74,7 @@ function createLocalStore({userDataPath}) {
   let actor=actorFor(token);
   try{
    if(p==="/api/health")return result(200,{ok:true,mode:"local",database:"ready"});
+   if(p==="/api/payment-status"&&method==="GET")return result(200,{ok:true,providers:{cash:"manual",mtn:"manual",airtel:"manual",card:"disabled"}});
    if(p==="/api/auth"&&method==="POST"){
     if(body.action==="login"){
      const pin=String(body.pin||"");if(!/^\\d{1,4}$/.test(pin))return fail(400,"Enter your PIN");
@@ -107,9 +108,17 @@ function createLocalStore({userDataPath}) {
     if(body.action==="set-my-pin"||body.action==="set-pin"){
      const target=body.action==="set-my-pin"?actor.id:body.employeeId;
      if(!/^\\d{1,4}$/.test(String(body.pin||"")))return fail(400,"PIN must contain 1 to 4 digits");
-     if(target!==actor.id&&!actor.is_owner&&exec("SELECT is_owner FROM employees WHERE id=?",[target])[0]?.is_owner)return fail(403,"Only the primary owner can manage the owner account");
-     const h=hashPin(body.pin);if(exec("SELECT id,pin_hash FROM employees WHERE active=1 AND id<>?",[target]).some(row=>verifyPin(body.pin,row.pin_hash)))return fail(409,"That PIN is already assigned");
-     run("UPDATE employees SET pin_hash=? WHERE id=?",[h,target]);audit(actor,"STAFF_PIN_CHANGED","employee",target);persist();return result(200,{ok:true});
+     const targetRow=exec("SELECT * FROM employees WHERE id=?",[target])[0];if(!targetRow)return fail(404,"Employee not found");
+     if(target!==actor.id&&targetRow.is_owner&&!actor.is_owner)return fail(403,"Only the primary owner can manage the owner account");
+     if(exec("SELECT id,pin_hash FROM employees WHERE active=1 AND id<>?",[target]).some(row=>verifyPin(body.pin,row.pin_hash)))return fail(409,"That PIN is already assigned");
+     run("UPDATE employees SET pin_hash=? WHERE id=?",[hashPin(body.pin),target]);audit(actor,"STAFF_PIN_CHANGED","employee",target);persist();return result(200,{ok:true});
+    }
+    if(body.action==="revoke-pin"){
+     const target=exec("SELECT * FROM employees WHERE id=?",[body.employeeId])[0];if(!target)return fail(404,"Employee not found");
+     if(target.id===actor.id||target.is_owner)return fail(403,"The owner PIN cannot be revoked here");
+     run("UPDATE employees SET pin_hash=NULL WHERE id=?",[target.id]);
+     run("UPDATE auth_sessions SET revoked_at=? WHERE employee_id=? AND revoked_at IS NULL",[now(),target.id]);
+     audit(actor,"STAFF_PIN_REVOKED","employee",target.id);persist();return result(200,{ok:true});
     }
     if(body.action==="create-employee"){
      const first=String(body.firstName||"").trim(),last=String(body.lastName||"").trim(),pin=String(body.pin||""),role=body.role;
