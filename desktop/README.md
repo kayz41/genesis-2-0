@@ -32,7 +32,7 @@ The exact parent folder is controlled by Electron's `app.getPath("userData")`. K
 - Employee time clock.
 - Retail stock deduction/restoration and separate consumable inventory movement ledger.
 - Stylist commission rules, commission accrual after full payment, proportional refund reversals and capped commission payouts.
-- Reports, payment-method summaries, cashier summaries and audit events.
+- Local Owner Dashboard analytics and CSV export, reports, payment-method summaries, cashier summaries and audit events.
 - Native Windows save/open dialogs for database backup and integrity-checked restore.
 - Automated tests covering local server routing, authentication, owner protection, lockout, sales, payments, cashier reconciliation, refunds, inventory, appointments, customer history, commissions and backup/restore.
 
