@@ -50,6 +50,10 @@ The local foundation is not yet a claim of production readiness. Before live sal
 - A single workstation owns its local SQLite file. Multi-terminal shared database access/synchronization is not implemented; do not share the SQLite file over a network drive.
 - If the salon needs a data migration from ZeusPOS, perform a separate authorized export/import with record counts, financial reconciliation and a verified backup. The schema inventory alone is not a migration.
 
+## Dependency security status
+
+The validated release uses Electron 45.8.3 and electron-builder 26.18.1. The latest audit reports **zero production dependency advisories**. The full development/build tool tree still reports one high and seven moderate advisories, including a `tar` advisory in electron-builder's build-time dependency tree. These packages are not shipped as application runtime dependencies. Do not force an incompatible `tar` major override or downgrade electron-builder merely to silence the audit; keep the toolchain updated and retest when upstream releases a compatible fix. CI now fails if the production-only audit reports any advisory.
+
 ## Data protection
 
 The local database is private to the current Windows user profile. Keep regular backups and do not delete the user-data folder during updates or reinstallations. The ZeusPOS database remains a read-only workflow reference; no Zeus credentials, password values or production records are copied into this local database.
