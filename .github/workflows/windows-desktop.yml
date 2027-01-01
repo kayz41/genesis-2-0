@@ -8,6 +8,7 @@ on:
       - "desktop/**"
       - "db/**"
       - "api/**"
+      - "tests/**"
       - "*.html"
       - "*.js"
       - "package.json"
