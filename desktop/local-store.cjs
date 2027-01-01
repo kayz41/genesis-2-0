@@ -5,6 +5,7 @@ const initSqlJs = require("sql.js");
 
 const AREAS = ["backoffice","reports","cashier","orders","services","stylists","employees","settings","audit","void","inventory","customers","appointments","timecard"];
 const METHODS = ["Cash","MTN Mobile Money","Airtel Money","Card","Cheque","Gift Card"];
+const REFUND_METHODS = METHODS.filter(method => method !== "Gift Card");
 const now = () => new Date().toISOString();
 const id = () => crypto.randomUUID();
 const nameOf = e => [e.first_name,e.last_name].filter(Boolean).join(" ");
@@ -465,7 +466,7 @@ function createLocalStore({userDataPath}) {
     if(action==="create-refund"){
      if(!perms.void)return fail(403,"Refund permission required");
      const order=exec("SELECT * FROM orders WHERE id=?",[body.orderId])[0],amount=body.amount,reason=String(body.reason||"").trim(),method=body.method;
-     if(!order||order.amount_paid_ugx<1||!safeInt(amount)||amount<1||reason.length<3||!METHODS.includes(method))return fail(400,"Enter a valid refund amount, reason and method");
+     if(!order||order.amount_paid_ugx<1||!safeInt(amount)||amount<1||reason.length<3||!REFUND_METHODS.includes(method))return fail(400,"Enter a valid refund amount, reason and method");
      const paid=exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM payments WHERE order_id=?",[order.id])[0].amount;
      const refunded=exec("SELECT COALESCE(SUM(amount_ugx),0) AS amount FROM refunds WHERE order_id=?",[order.id])[0].amount;
      if(amount>paid-refunded)return fail(409,"Refund exceeds the amount collected less previous refunds");
