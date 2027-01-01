@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS order_items(id TEXT PRIMARY KEY,order_id TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,tendered_ugx INTEGER NOT NULL,change_ugx INTEGER NOT NULL,method TEXT NOT NULL,reference TEXT,received_by_employee_id TEXT REFERENCES employees(id),received_by_name_snapshot TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS refunds(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,method TEXT NOT NULL,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS gift_cards(id TEXT PRIMARY KEY,code_hash TEXT NOT NULL UNIQUE,code_last4 TEXT NOT NULL,initial_balance_ugx INTEGER NOT NULL CHECK(initial_balance_ugx>0),balance_ugx INTEGER NOT NULL CHECK(balance_ugx>=0),status TEXT NOT NULL CHECK(status IN ('active','redeemed','disabled')),created_by_employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS gift_card_transactions(id TEXT PRIMARY KEY,gift_card_id TEXT NOT NULL REFERENCES gift_cards(id),transaction_type TEXT NOT NULL CHECK(transaction_type IN ('issued','redeemed','disabled')),amount_ugx INTEGER NOT NULL CHECK(amount_ugx>=0),balance_after_ugx INTEGER NOT NULL CHECK(balance_after_ugx>=0),order_id TEXT REFERENCES orders(id),employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS payouts(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES cashier_sessions(id),amount_ugx INTEGER NOT NULL,reason TEXT NOT NULL,paid_to TEXT,employee_id TEXT REFERENCES employees(id),created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS commission_rules(id TEXT PRIMARY KEY,service_id TEXT NOT NULL REFERENCES services(id),stylist_id TEXT REFERENCES stylists(id),rate_basis_points INTEGER NOT NULL DEFAULT 0 CHECK(rate_basis_points BETWEEN 0 AND 10000),flat_ugx INTEGER NOT NULL DEFAULT 0 CHECK(flat_ugx>=0),active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS commission_ledger(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),order_item_id TEXT REFERENCES order_items(id),stylist_id TEXT NOT NULL REFERENCES stylists(id),amount_ugx INTEGER NOT NULL,entry_type TEXT NOT NULL CHECK(entry_type IN ('accrual','refund_reversal')),status TEXT NOT NULL CHECK(status IN ('pending','earned')),created_at TEXT NOT NULL);
@@ -281,7 +282,7 @@ function createLocalStore({userDataPath}) {
      sums.net_collected_ugx=Number(sums.collected_ugx||0)-refundsUgx;sums.refunds_ugx=refundsUgx;sums.payouts_ugx=payoutsUgx;
      return result(200,{ok:true,today:sums,paymentMethods,refundsUgx,payoutsUgx});
     }
-    if(action==="gift-cards"){if(!admin)return fail(403,"Administrator access required");return result(200,{ok:true,giftCards:exec("SELECT id,code_last4,initial_balance_ugx,balance_ugx,status,created_at,updated_at FROM gift_cards ORDER BY created_at DESC LIMIT 500")});}
+    if(action==="gift-cards"){if(!admin)return fail(403,"Administrator access required");return result(200,{ok:true,giftCards:exec("SELECT id,code_last4,initial_balance_ugx,balance_ugx,status,created_at,updated_at FROM gift_cards ORDER BY created_at DESC LIMIT 500"),transactions:exec("SELECT t.id,t.transaction_type,t.amount_ugx,t.balance_after_ugx,t.order_id,t.created_at,g.code_last4 FROM gift_card_transactions t JOIN gift_cards g ON g.id=t.gift_card_id ORDER BY t.created_at DESC LIMIT 500")});}
     if(action==="customers")return result(200,{ok:true,customers:exec("SELECT c.*,COUNT(CASE WHEN o.status='settled' THEN 1 END) AS visit_count,MAX(CASE WHEN o.status='settled' THEN o.occurred_at END) AS last_visit,COALESCE(SUM(CASE WHEN o.status='settled' THEN o.total_ugx ELSE 0 END),0) AS total_spend FROM customers c LEFT JOIN orders o ON o.customer_id=c.id GROUP BY c.id ORDER BY c.last_name,c.first_name LIMIT 1000")});
     if(action==="inventory")return result(200,{ok:true,items:exec("SELECT * FROM inventory_items WHERE active=1 ORDER BY name"),products:exec("SELECT * FROM products WHERE active=1 ORDER BY name"),movements:exec("SELECT m.*,i.name AS item_name FROM stock_movements m JOIN inventory_items i ON i.id=m.item_id ORDER BY m.created_at DESC LIMIT 200"),productMovements:exec("SELECT m.*,p.name AS product_name FROM product_stock_movements m JOIN products p ON p.id=m.product_id ORDER BY m.created_at DESC LIMIT 200")});
     if(action==="appointments")return result(200,{ok:true,appointments:exec("SELECT a.*,c.first_name||' '||COALESCE(c.last_name,'') AS customer_name,s.display_name AS stylist_name,v.name AS service_name FROM appointments a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN stylists s ON s.id=a.stylist_id LEFT JOIN services v ON v.id=a.service_id WHERE a.status<>'cancelled' ORDER BY a.starts_at LIMIT 1000")});
@@ -368,8 +369,10 @@ function createLocalStore({userDataPath}) {
      }
      db.run("BEGIN IMMEDIATE");try{
      if(giftCard){
-      run("UPDATE gift_cards SET balance_ugx=balance_ugx-?,status=CASE WHEN balance_ugx-?=0 THEN 'redeemed' ELSE 'active' END,updated_at=? WHERE id=? AND balance_ugx>=?",[amount,amount,now(),giftCard.id,amount]);
+      const redeemedAt=now(),balanceAfter=giftCard.balance_ugx-amount;
+      run("UPDATE gift_cards SET balance_ugx=balance_ugx-?,status=CASE WHEN balance_ugx-?=0 THEN 'redeemed' ELSE 'active' END,updated_at=? WHERE id=? AND balance_ugx>=?",[amount,amount,redeemedAt,giftCard.id,amount]);
       if(exec("SELECT changes() AS changed")[0].changed!==1)throw new Error("Gift-card balance changed; retry payment");
+      run("INSERT INTO gift_card_transactions VALUES(?,?,?,?,?,?,?,?)",[id(),giftCard.id,"redeemed",amount,balanceAfter,orderId,actor.id,redeemedAt]);
      }
      const paymentReference=giftCard?"Gift card ••••"+giftCard.code_last4:(body.reference||null);
      run("UPDATE orders SET amount_paid_ugx=amount_paid_ugx+?,balance_ugx=?,change_ugx=change_ugx+?,status=?,payment_summary=?,payment_reference=COALESCE(?,payment_reference) WHERE id=?",[amount,remaining,change,remaining===0?"settled":"pending",method,paymentReference,orderId]);
@@ -446,6 +449,7 @@ function createLocalStore({userDataPath}) {
      if(!safeInt(amount)||amount<1000||amount>100000000)return fail(400,"Gift-card value must be between UGX 1,000 and UGX 100,000,000");
      const code="SDS-"+crypto.randomBytes(10).toString("hex").toUpperCase(),cardId=id(),created=now();
      run("INSERT INTO gift_cards VALUES(?,?,?,?,?,'active',?,?,?)",[cardId,crypto.createHash("sha256").update(code).digest("hex"),code.slice(-4),amount,amount,actor.id,created,created]);
+     run("INSERT INTO gift_card_transactions VALUES(?,?,?,?,?,?,?,?)",[id(),cardId,"issued",amount,amount,null,actor.id,created]);
      audit(actor,"GIFT_CARD_ISSUED","gift_card",cardId,{initialBalanceUgx:amount,codeLast4:code.slice(-4)});persist();
      return result(201,{ok:true,giftCard:{id:cardId,code,codeLast4:code.slice(-4),initialBalanceUgx:amount,balanceUgx:amount,status:"active"},notice:"Store this code securely; it is shown only once."});
     }
@@ -454,7 +458,8 @@ function createLocalStore({userDataPath}) {
      const card=exec("SELECT * FROM gift_cards WHERE id=?",[body.giftCardId])[0];
      if(!card)return fail(404,"Gift card not found");
      if(card.balance_ugx!==card.initial_balance_ugx)return fail(409,"A gift card with transactions cannot be disabled");
-     run("UPDATE gift_cards SET status='disabled',updated_at=? WHERE id=?",[now(),card.id]);
+     const disabledAt=now();run("UPDATE gift_cards SET status='disabled',updated_at=? WHERE id=?",[disabledAt,card.id]);
+     run("INSERT INTO gift_card_transactions VALUES(?,?,?,?,?,?,?,?)",[id(),card.id,"disabled",0,card.balance_ugx,null,actor.id,disabledAt]);
      audit(actor,"GIFT_CARD_DISABLED","gift_card",card.id,{codeLast4:card.code_last4});persist();return result(200,{ok:true});
     }
     if(action==="create-refund"){
