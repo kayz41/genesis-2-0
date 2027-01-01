@@ -46,7 +46,7 @@ The local foundation is not yet a claim of production readiness. Before live sal
 - Test backup, restore and reopening the restored database on the target machine.
 - Validate the actual receipt printer, paper width, cutter and any cash-drawer kick hardware. Current receipt printing uses the Windows/browser print flow; physical drawer kick is not implemented.
 - Mobile-money and card payments are currently recorded manually. Do not treat them as provider-integrated or automatically verified.
-- Gift-card issue, redemption and balance tracking are not implemented.
+- Owner-only gift-card issuance and unused-card disabling, one-way hashed code storage, masked balance listing and cashier redemption are implemented locally. Gift-card codes are displayed only once at issuance. Test redemption and insufficient-balance rejection before live acceptance.
 - A single workstation owns its local SQLite file. Multi-terminal shared database access/synchronization is not implemented; do not share the SQLite file over a network drive.
 - If the salon needs a data migration from ZeusPOS, perform a separate authorized export/import with record counts, financial reconciliation and a verified backup. The schema inventory alone is not a migration.
 
