@@ -58,7 +58,6 @@ test("gift cards are owner-issued, stored hashed, and redeem atomically against 
  const f=await fixture();
  let r=await f.call("POST","/api/pos",{action:"issue-gift-card",amountUgx:10000});
  assert.equal(r.status,201);const card=r.body.giftCard;assert.match(card.code,/^SDS-[A-F0-9]{20}$/);
- const stored=f.store.handle?null:null;
  r=await f.call("POST","/api/pos",{action:"open-cashier"});assert.equal(r.status,201);
  r=await f.call("POST","/api/pos",{action:"manage-service",name:"Gift card test service",price:7000});assert.equal(r.status,200);
  r=await f.call("POST","/api/pos",{action:"create-order",items:[{serviceId:r.body.service.id,quantity:1}]});assert.equal(r.status,201);
@@ -67,6 +66,9 @@ test("gift cards are owner-issued, stored hashed, and redeem atomically against 
  assert.equal(r.status,201);assert.equal(r.body.order.status,"settled");
  r=await f.call("GET","/api/pos?action=gift-cards");assert.equal(r.status,200);
  assert.equal(r.body.giftCards[0].balance_ugx,3000);assert.equal(r.body.giftCards[0].code_last4,card.code.slice(-4));
+ assert.equal(r.body.giftCards[0].code_hash,undefined);assert.equal(r.body.transactions.length,2);
+ assert.deepEqual(r.body.transactions.map(t=>t.transaction_type).sort(),["issued","redeemed"]);
+ assert.equal(r.body.transactions.find(t=>t.transaction_type==="redeemed").balance_after_ugx,3000);
  fs.rmSync(f.dir,{recursive:true,force:true});
 });
 
@@ -80,5 +82,20 @@ test("gift-card redemption rejects insufficient balance without settling the ord
  assert.equal(r.status,409);
  const orders=await f.call("GET","/api/pos?action=orders");assert.equal(orders.body.orders[0].status,"pending");
  const cards=await f.call("GET","/api/pos?action=gift-cards");assert.equal(cards.body.giftCards[0].balance_ugx,5000);
+ fs.rmSync(f.dir,{recursive:true,force:true});
+});
+
+
+test("unused gift cards can be disabled and the action is recorded in the ledger",async()=>{
+ const f=await fixture();
+ let r=await f.call("POST","/api/pos",{action:"issue-gift-card",amountUgx:15000});
+ assert.equal(r.status,201);const card=r.body.giftCard;
+ r=await f.call("POST","/api/pos",{action:"disable-gift-card",giftCardId:card.id});
+ assert.equal(r.status,200);
+ r=await f.call("GET","/api/pos?action=gift-cards");
+ assert.equal(r.body.giftCards[0].status,"disabled");
+ assert.equal(r.body.transactions.length,2);
+ assert.equal(r.body.transactions[0].transaction_type,"disabled");
+ assert.equal(r.body.transactions[0].balance_after_ugx,15000);
  fs.rmSync(f.dir,{recursive:true,force:true});
 });
