@@ -99,3 +99,16 @@ test("unused gift cards can be disabled and the action is recorded in the ledger
  assert.equal(r.body.transactions[0].balance_after_ugx,15000);
  fs.rmSync(f.dir,{recursive:true,force:true});
 });
+
+
+test("gift cards cannot be selected as a refund tender until refund credit is implemented",async()=>{
+ const f=await fixture();
+ let r=await f.call("POST","/api/pos",{action:"open-cashier"});assert.equal(r.status,201);
+ r=await f.call("POST","/api/pos",{action:"manage-service",name:"Refund method test",price:9000});assert.equal(r.status,200);
+ r=await f.call("POST","/api/pos",{action:"create-order",items:[{serviceId:r.body.service.id,quantity:1}]});assert.equal(r.status,201);
+ const orderId=r.body.order.id;
+ r=await f.call("POST","/api/pos",{action:"add-payment",orderId,amount:9000,tendered:9000,method:"Cash"});assert.equal(r.status,201);
+ r=await f.call("POST","/api/pos",{action:"create-refund",orderId,amount:1000,method:"Gift Card",reason:"Refund method validation"});
+ assert.equal(r.status,400);
+ fs.rmSync(f.dir,{recursive:true,force:true});
+});
