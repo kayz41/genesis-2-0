@@ -26,11 +26,19 @@ function showPlaceholder(title,description){
 }
 async function showLocalPanel(id){
  const host=$("placeholderMessage");
- const titles={cashdrawer:"Cash drawer movements",refund:"Refund a payment",payout:"Record a payout",customers:"Customer records",timecard:"Employee time clock",inventory:"Inventory control",appointments:"Appointments"};
+ const titles={cashdrawer:"Cash drawer movements",refund:"Refund a payment",payout:"Record a payout",customers:"Customer records",timecard:"Employee time clock",inventory:"Inventory control",appointments:"Appointments",giftcard:"Gift cards"};
  text("placeholderTitle",titles[id]||"Salon workspace");
  text("placeholderDescription","Saved locally on this computer. No internet connection is required.");
  view("panel-placeholder");
  const button='<button class="btn gold" id="localPanelSave">SAVE</button>';
+ if(id==="giftcard"){
+  if(!S.employee?.isOwner&&S.employee?.role!=="admin"){host.innerHTML="<p>Administrator access is required to issue and view gift cards.</p>";return;}
+  const b=await api("/api/pos?action=gift-cards");
+  host.innerHTML='<div class="notice">Gift-card codes are displayed only once at issue time. Store the code securely; the database stores a one-way hash.</div><div class="grid two"><div class="field"><label>Gift-card value (UGX)</label><input id="giftCardAmount" type="number" min="1000" max="100000000" step="1000" placeholder="e.g. 50000"></div><div class="field"><label>Minimum value</label><input value="UGX 1,000" disabled></div></div><button class="btn gold" id="issueGiftCard">ISSUE GIFT CARD</button><div id="giftCardIssued" class="notice" hidden></div><h3>Gift-card balances</h3><div class="tablewrap">'+(b.giftCards||[]).map(x=>'<div class="sumrow"><span><b>•••• '+esc(x.code_last4)+'</b><small>Issued '+new Date(x.created_at).toLocaleString()+'</small></span><span>'+cash(x.balance_ugx)+' remaining<small>'+esc(x.status)+' · Original '+cash(x.initial_balance_ugx)+'</small></span>'+(x.status==="active"?'<button class="btn" data-disable-gift-card="'+esc(x.id)+'">DISABLE</button>':'')+'</div>').join('')+'</div><h3>Recent gift-card transactions</h3><div class="tablewrap">'+(b.transactions||[]).map(t=>'<div class="sumrow"><span><b>'+esc(t.transaction_type.toUpperCase())+'</b><small>•••• '+esc(t.code_last4)+' · '+new Date(t.created_at).toLocaleString()+(t.order_id?' · Order '+esc(t.order_id):'')+'</small></span><span>'+cash(t.amount_ugx)+' · Balance '+cash(t.balance_after_ugx)+'</span></div>').join('')+'</div>';
+  $("issueGiftCard").onclick=async()=>{const amountUgx=Number($("giftCardAmount").value);if(!Number.isSafeInteger(amountUgx)||amountUgx<1000){alert("Enter a whole-number gift-card value of at least UGX 1,000.");return;}if(!confirm("Issue a gift card for "+cash(amountUgx)+"? The code will be shown once."))return;try{const r=await api("/api/pos",{action:"issue-gift-card",amountUgx});const box=$("giftCardIssued");box.hidden=false;box.innerHTML='<b>Gift card issued. Copy this code now; it cannot be retrieved later.</b><p><code>'+esc(r.giftCard.code)+'</code></p><button class="btn" id="copyGiftCardCode">COPY CODE</button>'; $("copyGiftCardCode").onclick=async()=>{try{await navigator.clipboard.writeText(r.giftCard.code);alert("Gift-card code copied.");}catch{alert("Clipboard unavailable; copy the code manually.");}};$("giftCardAmount").value="";}catch(e){alert(e.message);}};
+  host.querySelectorAll("[data-disable-gift-card]").forEach(button=>button.onclick=async()=>{if(!confirm("Disable this gift card? Cards with previous transactions cannot be disabled."))return;try{await api("/api/pos",{action:"disable-gift-card",giftCardId:button.dataset.disableGiftCard});await showLocalPanel("giftcard");}catch(e){alert(e.message);}});
+  return;
+ }
  if(id==="customers"){
   const b=await api("/api/pos?action=customers");
   host.innerHTML='<div class="grid two"><div class="field"><label>First name</label><input id="custFirst"></div><div class="field"><label>Last name</label><input id="custLast"></div><div class="field"><label>Phone</label><input id="custPhone"></div><div class="field"><label>Email</label><input id="custEmail"></div><div class="field"><label>Notes</label><input id="custNotes"></div></div>'+button+'<h3>Saved customers</h3><div class="tablewrap">'+(b.customers||[]).map(x=>'<div class="sumrow"><span><b>'+esc(x.first_name+' '+(x.last_name||''))+'</b><small> '+esc(x.phone||'')+' · '+Number(x.visit_count||0)+' recorded visits</small></span><span>'+esc(x.email||'')+'<small> Lifetime spend: '+cash(x.total_spend||0)+(x.last_visit?' · Last visit: '+new Date(x.last_visit).toLocaleDateString():'')+'</small></span></div>').join('')+'</div>';
@@ -45,7 +53,7 @@ async function showLocalPanel(id){
  }
  if(id==="refund"){
   await ordersLoad();const paid=S.orders.filter(o=>o.status==="SETTLED");
-  host.innerHTML='<div class="field"><label>Paid order</label><select id="refundOrder">'+paid.map(o=>'<option value="'+esc(o.dbId)+'">'+esc(o.id)+' · '+cash(o.total)+'</option>').join('')+'</select></div><div class="grid two"><div class="field"><label>Refund amount (UGX)</label><input id="refundAmount" type="number" min="1"></div><div class="field"><label>Refund method</label><select id="refundMethod"><option>Cash</option><option>MTN Mobile Money</option><option>Airtel Money</option><option>Card</option><option>Cheque</option><option>Gift Card</option></select></div></div><div class="field"><label>Reason (required)</label><input id="refundReason" maxlength="160"></div>'+button+'<p class="muted">Refunds are separately recorded and cannot exceed the collected amount after previous refunds.</p>';
+  host.innerHTML='<div class="field"><label>Paid order</label><select id="refundOrder">'+paid.map(o=>'<option value="'+esc(o.dbId)+'">'+esc(o.id)+' · '+cash(o.total)+'</option>').join('')+'</select></div><div class="grid two"><div class="field"><label>Refund amount (UGX)</label><input id="refundAmount" type="number" min="1"></div><div class="field"><label>Refund method</label><select id="refundMethod"><option>Cash</option><option>MTN Mobile Money</option><option>Airtel Money</option><option>Card</option><option>Cheque</option></select></div></div><div class="field"><label>Reason (required)</label><input id="refundReason" maxlength="160"></div>'+button+'<p class="muted">Refunds are separately recorded and cannot exceed the collected amount after previous refunds.</p>';
   $("localPanelSave").onclick=async()=>{try{await api("/api/pos",{action:"create-refund",orderId:$("refundOrder").value,amount:Number($("refundAmount").value),method:$("refundMethod").value,reason:$("refundReason").value});alert("Refund recorded.");await showLocalPanel(id);}catch(e){alert(e.message);}};
   return;
  }
@@ -97,10 +105,10 @@ async function show(id){
    sessionOpen=true;openedAt=new Date(S.session.started_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});openedDate=new Date(S.session.started_at).toLocaleDateString();
   }
   if(["recall","settlement","reports","cashout"].includes(id))await ordersLoad();
-  if(["cashdrawer","refund","payout","customers","timecard","inventory","appointments"].includes(id)){
+  if(["cashdrawer","refund","payout","customers","timecard","inventory","appointments","giftcard"].includes(id)){
    await showLocalPanel(id);updateMenuLocks();return;
   }
-  if(["giftcard","exit"].includes(id)){
+  if(id==="exit"){
    const labels={giftcard:"Gift Cards",exit:"Exit"};
    const descriptions={giftcard:"Gift card issuance and redemption are not implemented in this release.",exit:"Use the window close control to exit Salon De Styles."};
    showPlaceholder(labels[id],descriptions[id]);updateMenuLocks();return;
@@ -216,16 +224,21 @@ async function combineOrdersLive(){
  if(chosen.length<2||chosen.some(o=>!o)||new Set(selected).size!==selected.length){alert("Select at least two different pending orders exactly as shown.");return;}
  try{const result=await api("/api/pos",{action:"combine-orders",orderIds:chosen.map(o=>o.dbId)});await ordersLoad();recall();alert("Orders combined into "+result.order.order_number);}catch(e){alert(e.message);}
 }
+function updateSettlementReferenceField(){
+ const input=$("settleReference"),label=input?.previousElementSibling;if(!input||!label)return;
+ const gift=settlementMethod==="Gift Card";label.textContent=gift?"Gift-card code (required)":"Transaction reference (optional)";
+ input.placeholder=gift?"Enter gift-card code (SDS-...)":"Mobile money / receipt reference";input.autocomplete="off";
+}
 function openSettle(id){
  S.settlement=S.orders.find(o=>o.dbId===id);if(!S.settlement)return;
  const o=S.settlement;text("settleOrderNo",o.id);text("settleTicketNo",o.id);text("settleDue",cash(o.total));text("settlePaid",cash(o.amountPaid));text("settleBalance",cash(o.balance));$("cashTendered").value="";
- settlementMethod="Cash";document.querySelectorAll("[data-method]").forEach(b=>b.classList.toggle("selected",b.dataset.method==="Cash"));show("settlement");
+ settlementMethod="Cash";document.querySelectorAll("[data-method]").forEach(b=>b.classList.toggle("selected",b.dataset.method==="Cash"));if($("settleReference"))$("settleReference").value="";updateSettlementReferenceField();show("settlement");
 }
 async function pay(){
  const o=S.settlement;if(!o)return;const tender=Number($("cashTendered").value),method=settlementMethod==="Credit / Debit Card"?"Card":settlementMethod;
  if(!Number.isSafeInteger(tender)||tender<1){alert("Enter a whole-number amount received.");return;}
- const amount=Math.min(tender,o.balance);if(method!=="Cash"&&tender!==amount){alert("For non-cash payments, enter the exact amount being paid.");return;}
- try{await api("/api/pos",{action:"add-payment",orderId:o.dbId,amount,tendered:method==="Cash"?tender:amount,method,reference:$("settleReference")?.value.trim()||""});await ordersLoad();const next=S.orders.find(x=>x.dbId===o.dbId);S.settlement=null;S.mode=next?.status==="SETTLED"?"paid":"pending";alert(next?.status==="SETTLED"?"Payment completed. Change due: "+cash(Math.max(0,tender-amount)):"Partial payment saved. Remaining balance: "+cash(next?.balance||0));show("recall");}
+ const amount=Math.min(tender,o.balance),reference=$("settleReference")?.value.trim()||"";if(method!=="Cash"&&tender!==amount){alert("For non-cash payments, enter the exact amount being paid.");return;}if(method==="Gift Card"&&!reference){alert("Enter the gift-card code to redeem.");$("settleReference")?.focus();return;}
+ try{await api("/api/pos",{action:"add-payment",orderId:o.dbId,amount,tendered:method==="Cash"?tender:amount,method,reference});await ordersLoad();const next=S.orders.find(x=>x.dbId===o.dbId);S.settlement=null;S.mode=next?.status==="SETTLED"?"paid":"pending";alert(next?.status==="SETTLED"?"Payment completed. Change due: "+cash(Math.max(0,tender-amount)):"Partial payment saved. Remaining balance: "+cash(next?.balance||0));show("recall");}
  catch(e){alert(e.message);}
 }
 async function reports(){
@@ -326,7 +339,7 @@ function bind(){
  $("showPendingOrders").onclick=()=>{S.mode="pending";recall();};$("showPaidOrders").onclick=()=>{S.mode="paid";recall();};$("recallSearch").oninput=recall;
  $("openRecallFromOrder").onclick=()=>{S.mode="pending";show("recall");};$("settleBack").onclick=()=>show("recall");$("confirmSettlement").onclick=pay;
  $("cashTendered").oninput=()=>{const o=S.settlement;if(!o)return;const v=Number($("cashTendered").value)||0;text("settlePaid",cash(o.amountPaid+Math.min(v,o.balance)));text("settleBalance",cash(Math.max(0,o.balance-v)));};
- document.querySelectorAll("[data-method]").forEach(b=>b.onclick=()=>{settlementMethod=b.dataset.method;document.querySelectorAll("[data-method]").forEach(x=>x.classList.toggle("selected",x===b));});
+ document.querySelectorAll("[data-method]").forEach(b=>b.onclick=()=>{settlementMethod=b.dataset.method;document.querySelectorAll("[data-method]").forEach(x=>x.classList.toggle("selected",x===b));updateSettlementReferenceField();});
  document.querySelectorAll("[data-quick-cash]").forEach(b=>b.onclick=()=>{$("cashTendered").value=b.dataset.quickCash;$("cashTendered").dispatchEvent(new Event("input"));});
  $("clearTender").onclick=()=>{$("cashTendered").value="";$("cashTendered").dispatchEvent(new Event("input"));};
  $("cancelOrderEntry").onclick=()=>{S.lines=[];lines=[];if($("discountAmount"))$("discountAmount").value="0";if($("discountReason"))$("discountReason").value="";renderLines();};

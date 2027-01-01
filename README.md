@@ -27,7 +27,7 @@ A successful automated test and installer build do not equal operational certifi
 - Physical installation, first-run PIN change, offline sign-in and end-to-end acceptance on the salon's Windows workstation.
 - Actual receipt-printer configuration, paper width and cutter verification. Physical cash-drawer kick hardware is not implemented.
 - MTN Mobile Money, Airtel Money and card-provider integrations. These payment methods are currently recorded manually and are not provider-verified.
-- Gift-card issuance, redemption and balance tracking are not implemented.
+- Owner-controlled gift-card issuance, hashed code storage, masked balance history and cashier redemption are implemented locally; gift-card value is stored as salon liability and redemption is recorded against sales. The code is displayed once at issuance and must be kept securely.
 - Multi-terminal shared records and synchronization are not implemented. Do not put the SQLite database on a network share.
 - A verified migration from ZeusPOS, including record counts and financial reconciliation, has not been performed.
 

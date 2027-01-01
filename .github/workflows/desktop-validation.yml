@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - desktop/salon-de-styles-firebird-migration
+      - feature/gift-card-ledger
   pull_request:
     branches:
       - desktop/salon-de-styles-firebird-migration
