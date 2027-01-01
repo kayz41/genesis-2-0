@@ -223,16 +223,21 @@ async function combineOrdersLive(){
  if(chosen.length<2||chosen.some(o=>!o)||new Set(selected).size!==selected.length){alert("Select at least two different pending orders exactly as shown.");return;}
  try{const result=await api("/api/pos",{action:"combine-orders",orderIds:chosen.map(o=>o.dbId)});await ordersLoad();recall();alert("Orders combined into "+result.order.order_number);}catch(e){alert(e.message);}
 }
+function updateSettlementReferenceField(){
+ const input=$("settleReference"),label=input?.previousElementSibling;if(!input||!label)return;
+ const gift=settlementMethod==="Gift Card";label.textContent=gift?"Gift-card code (required)":"Transaction reference (optional)";
+ input.placeholder=gift?"Enter gift-card code (SDS-...)":"Mobile money / receipt reference";input.autocomplete="off";
+}
 function openSettle(id){
  S.settlement=S.orders.find(o=>o.dbId===id);if(!S.settlement)return;
  const o=S.settlement;text("settleOrderNo",o.id);text("settleTicketNo",o.id);text("settleDue",cash(o.total));text("settlePaid",cash(o.amountPaid));text("settleBalance",cash(o.balance));$("cashTendered").value="";
- settlementMethod="Cash";document.querySelectorAll("[data-method]").forEach(b=>b.classList.toggle("selected",b.dataset.method==="Cash"));show("settlement");
+ settlementMethod="Cash";document.querySelectorAll("[data-method]").forEach(b=>b.classList.toggle("selected",b.dataset.method==="Cash"));if($("settleReference"))$("settleReference").value="";updateSettlementReferenceField();show("settlement");
 }
 async function pay(){
  const o=S.settlement;if(!o)return;const tender=Number($("cashTendered").value),method=settlementMethod==="Credit / Debit Card"?"Card":settlementMethod;
  if(!Number.isSafeInteger(tender)||tender<1){alert("Enter a whole-number amount received.");return;}
- const amount=Math.min(tender,o.balance);if(method!=="Cash"&&tender!==amount){alert("For non-cash payments, enter the exact amount being paid.");return;}
- try{await api("/api/pos",{action:"add-payment",orderId:o.dbId,amount,tendered:method==="Cash"?tender:amount,method,reference:$("settleReference")?.value.trim()||""});await ordersLoad();const next=S.orders.find(x=>x.dbId===o.dbId);S.settlement=null;S.mode=next?.status==="SETTLED"?"paid":"pending";alert(next?.status==="SETTLED"?"Payment completed. Change due: "+cash(Math.max(0,tender-amount)):"Partial payment saved. Remaining balance: "+cash(next?.balance||0));show("recall");}
+ const amount=Math.min(tender,o.balance),reference=$("settleReference")?.value.trim()||"";if(method!=="Cash"&&tender!==amount){alert("For non-cash payments, enter the exact amount being paid.");return;}if(method==="Gift Card"&&!reference){alert("Enter the gift-card code to redeem.");$("settleReference")?.focus();return;}
+ try{await api("/api/pos",{action:"add-payment",orderId:o.dbId,amount,tendered:method==="Cash"?tender:amount,method,reference});await ordersLoad();const next=S.orders.find(x=>x.dbId===o.dbId);S.settlement=null;S.mode=next?.status==="SETTLED"?"paid":"pending";alert(next?.status==="SETTLED"?"Payment completed. Change due: "+cash(Math.max(0,tender-amount)):"Partial payment saved. Remaining balance: "+cash(next?.balance||0));show("recall");}
  catch(e){alert(e.message);}
 }
 async function reports(){
@@ -333,7 +338,7 @@ function bind(){
  $("showPendingOrders").onclick=()=>{S.mode="pending";recall();};$("showPaidOrders").onclick=()=>{S.mode="paid";recall();};$("recallSearch").oninput=recall;
  $("openRecallFromOrder").onclick=()=>{S.mode="pending";show("recall");};$("settleBack").onclick=()=>show("recall");$("confirmSettlement").onclick=pay;
  $("cashTendered").oninput=()=>{const o=S.settlement;if(!o)return;const v=Number($("cashTendered").value)||0;text("settlePaid",cash(o.amountPaid+Math.min(v,o.balance)));text("settleBalance",cash(Math.max(0,o.balance-v)));};
- document.querySelectorAll("[data-method]").forEach(b=>b.onclick=()=>{settlementMethod=b.dataset.method;document.querySelectorAll("[data-method]").forEach(x=>x.classList.toggle("selected",x===b));});
+ document.querySelectorAll("[data-method]").forEach(b=>b.onclick=()=>{settlementMethod=b.dataset.method;document.querySelectorAll("[data-method]").forEach(x=>x.classList.toggle("selected",x===b));updateSettlementReferenceField();});
  document.querySelectorAll("[data-quick-cash]").forEach(b=>b.onclick=()=>{$("cashTendered").value=b.dataset.quickCash;$("cashTendered").dispatchEvent(new Event("input"));});
  $("clearTender").onclick=()=>{$("cashTendered").value="";$("cashTendered").dispatchEvent(new Event("input"));};
  $("cancelOrderEntry").onclick=()=>{S.lines=[];lines=[];if($("discountAmount"))$("discountAmount").value="0";if($("discountReason"))$("discountReason").value="";renderLines();};
