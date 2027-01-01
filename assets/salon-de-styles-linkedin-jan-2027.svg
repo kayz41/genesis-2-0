@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="627" viewBox="0 0 1200 627">
+<defs>
+ <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#171421"/><stop offset="1" stop-color="#30213b"/></linearGradient>
+ <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fffdf9"/><stop offset="1" stop-color="#f4f0e9"/></linearGradient>
+ <linearGradient id="plum" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#9b6c91"/><stop offset="1" stop-color="#5f3b62"/></linearGradient>
+ <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#080611" flood-opacity=".3"/></filter>
+</defs>
+<rect width="1200" height="627" fill="url(#bg)"/>
+<circle cx="1080" cy="80" r="220" fill="#8c5c84" opacity=".12"/><circle cx="40" cy="620" r="240" fill="#c29a7b" opacity=".08"/>
+<text x="72" y="82" fill="#d8b8d0" font-family="Arial,sans-serif" font-size="17" letter-spacing="5">PROJECT GENESIS 2.0</text>
+<text x="72" y="160" fill="#fffdf9" font-family="Georgia,serif" font-size="56" font-weight="bold">Salon De Styles</text>
+<text x="74" y="204" fill="#e4dce4" font-family="Arial,sans-serif" font-size="23">A smarter way to run the salon.</text>
+<g filter="url(#shadow)">
+ <rect x="660" y="90" width="465" height="420" rx="24" fill="url(#panel)"/>
+ <rect x="660" y="90" width="465" height="56" rx="24" fill="#f0ebe6"/>
+ <rect x="660" y="122" width="465" height="24" fill="#f0ebe6"/>
+ <circle cx="692" cy="118" r="6" fill="#b77b91"/><circle cx="713" cy="118" r="6" fill="#d6aa8c"/><circle cx="734" cy="118" r="6" fill="#8d9c85"/>
+ <text x="768" y="124" fill="#453748" font-family="Arial,sans-serif" font-size="15" font-weight="bold">SALON OVERVIEW</text>
+ <rect x="686" y="170" width="132" height="84" rx="12" fill="#fff" stroke="#e7e0d9"/>
+ <rect x="832" y="170" width="132" height="84" rx="12" fill="#fff" stroke="#e7e0d9"/>
+ <rect x="978" y="170" width="121" height="84" rx="12" fill="#fff" stroke="#e7e0d9"/>
+ <text x="701" y="196" fill="#827783" font-family="Arial,sans-serif" font-size="11">TODAY'S SALES</text>
+ <text x="701" y="229" fill="#49364a" font-family="Arial,sans-serif" font-size="23" font-weight="bold">UGX</text>
+ <text x="847" y="196" fill="#827783" font-family="Arial,sans-serif" font-size="11">APPOINTMENTS</text>
+ <text x="847" y="229" fill="#49364a" font-family="Arial,sans-serif" font-size="25" font-weight="bold">Today</text>
+ <text x="991" y="196" fill="#827783" font-family="Arial,sans-serif" font-size="11">TEAM</text>
+ <text x="991" y="229" fill="#49364a" font-family="Arial,sans-serif" font-size="25" font-weight="bold">Staff</text>
+ <rect x="686" y="275" width="413" height="208" rx="12" fill="#fff" stroke="#e7e0d9"/>
+ <text x="707" y="304" fill="#49364a" font-family="Arial,sans-serif" font-size="15" font-weight="bold">Daily operations</text>
+ <rect x="707" y="326" width="371" height="35" rx="8" fill="#f6f2ef"/>
+ <circle cx="727" cy="343" r="7" fill="#8e6588"/><text x="746" y="348" fill="#554a56" font-family="Arial,sans-serif" font-size="13">Point of sale &amp; orders</text>
+ <rect x="707" y="369" width="371" height="35" rx="8" fill="#f6f2ef"/>
+ <circle cx="727" cy="386" r="7" fill="#b98d72"/><text x="746" y="391" fill="#554a56" font-family="Arial,sans-serif" font-size="13">Customers &amp; appointments</text>
+ <rect x="707" y="412" width="371" height="35" rx="8" fill="#f6f2ef"/>
+ <circle cx="727" cy="429" r="7" fill="#87977e"/><text x="746" y="434" fill="#554a56" font-family="Arial,sans-serif" font-size="13">Inventory, staff &amp; reporting</text>
+</g>
+<text x="74" y="298" fill="#d8b8d0" font-family="Arial,sans-serif" font-size="16" letter-spacing="2">WINDOWS DESKTOP APPLICATION</text>
+<g transform="translate(74 340)">
+ <rect width="215" height="44" rx="22" fill="url(#plum)"/>
+ <text x="24" y="28" fill="#fff" font-family="Arial,sans-serif" font-size="15" font-weight="bold">POS • BACK OFFICE</text>
+</g>
+<text x="74" y="462" fill="#d8d0d8" font-family="Arial,sans-serif" font-size="16">Built for the daily work behind a great salon.</text>
+<path d="M74 500 H520" stroke="#94708e" stroke-width="1" opacity=".7"/>
+<text x="74" y="548" fill="#e6dce5" font-family="Arial,sans-serif" font-size="15">Created by Kayima Joel</text>
+<text x="1124" y="570" fill="#c8b8c7" font-family="Arial,sans-serif" font-size="12" text-anchor="end">PROJECT GENESIS 2.0</text>
+</svg>
