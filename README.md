@@ -4,7 +4,7 @@ Salon De Styles is an independently developed salon point-of-sale and business-m
 
 ## Current desktop implementation
 
-The next release candidate is **0.4.4**. Its approved page background is warm ivory `#0F1F4D`; the existing gold/black panel surfaces, button styling, menu geometry and panel contents are intentionally preserved. This release candidate has not yet been certified for live salon operations.
+**Version 0.4.5** uses the approved Genesis POS Midnight Blue background `#0F1F4D` across the desktop application, including internal screens and the Electron window. The existing black-and-gold panels, buttons, borders, logo, text treatment, animations and reference home-screen tile positions are retained. The 0.4.5 Windows installer is attached to the stable release linked below. This visual release does not by itself certify the application for live salon operations.
 
 The desktop branch is `desktop/salon-de-styles-firebird-migration`. The Windows x64 installer is built by GitHub Actions and published to the stable [Salon De Styles latest Windows installer release](https://github.com/kayz41/genesis-2-0/releases/tag/salon-de-styles-latest).
 
@@ -61,3 +61,14 @@ The installer is written to `release\\`.
 ## 0.4.5 visual direction
 
 The approved system background is Midnight Blue `#0F1F4D`. The existing desktop home-screen grid, panel placement, dimensions, button styling, gold borders, logo, typography, animations, and panel contents are intentionally unchanged. No database schema or production data changes are included in this visual update.
+
+
+## Midnight Blue visual change record — 2 January 2027 (East Africa Time)
+
+- 15:49–15:52 — Colour options compared and recorded; owner selected Midnight Blue.
+- 16:05 — Source commit applied the Midnight Blue `#0F1F4D` background, restored the reference home-screen tile positions, and retained the black-and-gold panel styling.
+- 16:05 — Electron BrowserWindow background set to `#0F1F4D` so the desktop shell matches the application.
+- 16:19 — GitHub Actions Windows validation completed successfully: dependency install/security inspection, automated tests, JavaScript syntax check, Windows NSIS installer build and artifact upload.
+- 16:19 — Pull request #12 merged into the desktop branch. It also includes the separately audited administrator elevation work requested earlier; no production database or production data changes were made.
+
+The exact colour and UI source can be reviewed in `pos.html` and `desktop/main.cjs`. The automated CI result is linked from the repository Actions tab. A CI pass confirms the tested build and automated checks; it is not a substitute for an on-device visual inspection or real-salon operational certification.
