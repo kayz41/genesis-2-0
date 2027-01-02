@@ -393,6 +393,7 @@ async function confirmPanelAccess(){
   }else if(panel==="order")await show("order");
   else if(panel==="recall")await show("recall");
   else if(panel==="reports")await show("reports");
+  else if(panel==="cashierout")await show("cashout");
   else if(panel==="backoffice")await show("backoffice");
   else if(panel==="exit")await show("exit");
   else await show(panel);
