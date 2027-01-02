@@ -95,7 +95,7 @@ async function show(id){
  if(id==="main"){view("main");main();updateMenuLocks();return;}
  if(id==="panel-placeholder"){view(id);return;}
  if(!S.employee){view("main");openPanelPin(id);return;}
- const area={order:"orders",recall:"orders",settlement:"orders",reports:"reports",cashout:"cashier",backoffice:"backoffice",exit:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"customers",timecard:"timecard",inventory:"inventory",appointments:"appointments",cashierin:"cashier"}[id];
+ const area={order:"orders",recall:"orders",settlement:"orders",reports:"reports",cashout:"cashier",backoffice:"backoffice",exit:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"customers",timecard:"timecard",inventory:"inventory",appointments:"appointments",cashierin:"cashier",cashierout:"cashier"}[id];
  if(area&&!can(area)){alert("Your account does not have access to "+id.toUpperCase()+".");return;}
  try{
   if(["order","recall","settlement","reports","cashout","backoffice"].includes(id))await bootstrap();
@@ -363,7 +363,7 @@ function updateMenuLocks(){
 }
 function openPanelPin(panel){
  pendingPanel=panel;
- const titles={order:"Menu",recall:"Recall / Settle",cashdrawer:"Open Cash Drawer",refund:"Refund",payout:"Pay Out",giftcard:"Gift Card",customers:"Customers",appointments:"Appointments",inventory:"Inventory",cashierin:"Cashier In",timecard:"Time Card",reports:"Reports",backoffice:"Back Office",exit:"Exit"};
+ const titles={order:"Menu",recall:"Recall / Settle",cashdrawer:"Open Cash Drawer",refund:"Refund",payout:"Pay Out",giftcard:"Gift Card",customers:"Customers",appointments:"Appointments",inventory:"Inventory",cashierin:"Cashier In",cashierout:"Cashier Out",timecard:"Time Card",reports:"Reports",backoffice:"Back Office",exit:"Exit"};
  text("pinPanelTitle",titles[panel]||"Staff Authentication");
  text("pinPanelDescription","Enter your assigned PIN (1 to 4 digits) to open "+(titles[panel]||"this panel")+".");
  text("panelPinError","");
@@ -380,7 +380,7 @@ async function confirmPanelAccess(){
   const a=await api("/api/auth",{action:"login",pin});
   S.employee=a.employee;staff=a.employee.firstName+" "+a.employee.lastName;
   S.access=(await api("/api/access")).permissions||{};
-  const area={order:"orders",recall:"orders",reports:"reports",cashierin:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"customers",appointments:"appointments",inventory:"inventory",timecard:"timecard",backoffice:"backoffice",exit:"cashier"}[panel];
+  const area={order:"orders",recall:"orders",reports:"reports",cashierin:"cashier",cashierout:"cashier",cashdrawer:"cashier",refund:"void",payout:"cashier",giftcard:"orders",customers:"customers",appointments:"appointments",inventory:"inventory",timecard:"timecard",backoffice:"backoffice",exit:"cashier"}[panel];
   if(area&&!can(area))throw Error("This PIN is valid, but this account is not authorized for that panel.");
   $("panelPinModal").classList.remove("open");$("panelPinInput").value="";
   top();
