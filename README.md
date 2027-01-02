@@ -101,3 +101,12 @@ The Phase 2 branch now includes a server-side staff authentication API and an ow
 See [Phase 3 authentication backend](./docs/PHASE3_AUTH_BACKEND.md) for the Preview-only environment requirements and migration procedure.
 
 **Important:** the Reception POS screen is not yet connected to these APIs. The authentication schema migration is committed but unapplied. The current browser demo remains unsuitable for real staff credentials or live transactions. No Production database or deployment has been changed.
+
+## Public demonstrations
+
+The following browser demonstrations use fictional sample data and do not connect to salon records. They are intended for interface review only; operational actions such as cashier sign-in, order creation, settlement, and record changes are disabled.
+
+- [Owner Dashboard — public read-only demo](https://genesis-preview-xi.vercel.app/genesis-dashboard-public-demo.html)
+- [Reception POS — public read-only demo](https://genesis-preview-xi.vercel.app/genesis-pos-public-demo.html)
+
+The live owner dashboard and operational POS authentication remain separate and protected. The public demonstration must never be used for real customer information, payments, or salon operations.
