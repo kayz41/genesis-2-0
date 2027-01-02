@@ -118,7 +118,7 @@ function createLocalStore({userDataPath}) {
      if(!actor)return fail(401,"An employee must already be signed in before administrator elevation.");
      const key=(headers.remoteAddress||"local")+":admin",attempt=loginAttempts.get(key)||{count:0,lockedUntil:0};
      if(attempt.lockedUntil>Date.now())return fail(429,"Too many incorrect administrator PIN attempts. Wait one minute and try again.");
-     const pin=String(body.pin||"");if(!/^\\d{1,4}$/.test(pin))return fail(400,"Enter the administrator PIN.");
+     const pin=String(body.pin||"");if(!/^\d{1,4}$/.test(pin))return fail(400,"Enter the administrator PIN.");
      const e=exec("SELECT * FROM employees WHERE active=1").find(row=>verifyPin(pin,row.pin_hash));
      if(!e||(!e.is_owner&&e.role!=="admin")){attempt.count++;if(attempt.count>=5){attempt.count=0;attempt.lockedUntil=Date.now()+60000;}loginAttempts.set(key,attempt);return fail(401,"Administrator PIN not recognized.");}
      loginAttempts.delete(key);
