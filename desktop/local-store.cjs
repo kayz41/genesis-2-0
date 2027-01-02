@@ -126,7 +126,7 @@ function createLocalStore({userDataPath}) {
      run("INSERT INTO auth_sessions VALUES(?,?,?,?,?)",[crypto.createHash("sha256").update(sessionToken).digest("hex"),e.id,expires,null,now()]);
      audit(e,"ADMIN_ELEVATED_ACCESS","employee",e.id,{employeeSessionActorId:actor.id,employeeSessionActor:nameOf(actor)});
      persist();
-     return result(200,{ok:true,employee:{id:e.id,firstName:e.first_name,lastName:e.last_name,role:e.role,isOwner:!!e.is_owner,mustChangePin:!!e.must_change_pin}},{ "Set-Cookie":"genesis_employee_session="+encodeURIComponent(token)+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200, genesis_session="+encodeURIComponent(sessionToken)+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200" });
+     return result(200,{ok:true,employee:{id:e.id,firstName:e.first_name,lastName:e.last_name,role:e.role,isOwner:!!e.is_owner,mustChangePin:!!e.must_change_pin}},{ "Set-Cookie":["genesis_employee_session="+encodeURIComponent(token)+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200","genesis_session="+encodeURIComponent(sessionToken)+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200"] });
     }
     if(body.action==="admin-logout"){
      if(!actor||(!actor.is_owner&&actor.role!=="admin"))return fail(403,"Administrator access required.");
@@ -136,7 +136,7 @@ function createLocalStore({userDataPath}) {
      const restored=actorFor(employeeToken);
      audit(actor,"ADMIN_ELEVATION_ENDED","employee",actor.id,{restoredEmployeeId:restored?.id||null});
      persist();
-     return result(200,{ok:true,employee:restored?{id:restored.id,firstName:restored.first_name,lastName:restored.last_name,role:restored.role,isOwner:!!restored.is_owner,mustChangePin:!!restored.must_change_pin}:null},{ "Set-Cookie":"genesis_session="+encodeURIComponent(employeeToken)+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+(employeeToken?43200:0)+", genesis_employee_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" });
+     return result(200,{ok:true,employee:restored?{id:restored.id,firstName:restored.first_name,lastName:restored.last_name,role:restored.role,isOwner:!!restored.is_owner,mustChangePin:!!restored.must_change_pin}:null},{ "Set-Cookie":["genesis_session="+encodeURIComponent(employeeToken)+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+(employeeToken?43200:0),"genesis_employee_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"] });
     }
    if(body.action==="login"){
      const key=headers.remoteAddress||"local",attempt=loginAttempts.get(key)||{count:0,lockedUntil:0};
