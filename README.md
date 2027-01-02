@@ -4,6 +4,8 @@ Salon De Styles is an independently developed salon point-of-sale and business-m
 
 ## Current desktop implementation
 
+The next release candidate is **0.4.4**. Its approved page background is warm ivory `#F7F6F2`; the existing gold/black panel surfaces, button styling, menu geometry and panel contents are intentionally preserved. This release candidate has not yet been certified for live salon operations.
+
 The desktop branch is `desktop/salon-de-styles-firebird-migration`. The Windows x64 installer is built by GitHub Actions and published to the stable [Salon De Styles latest Windows installer release](https://github.com/kayz41/genesis-2-0/releases/tag/salon-de-styles-latest).
 
 Implemented local workflows include:
