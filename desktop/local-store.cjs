@@ -114,7 +114,31 @@ function createLocalStore({userDataPath}) {
    if(p==="/api/health")return result(200,{ok:true,mode:"local",database:"ready"});
    if(p==="/api/payment-status"&&method==="GET")return result(200,{ok:true,providers:{cash:"manual",mtn:"manual",airtel:"manual",card:"disabled"}});
    if(p==="/api/auth"&&method==="POST"){
-    if(body.action==="login"){
+    if(body.action==="admin-login"){
+     if(!actor)return fail(401,"An employee must already be signed in before administrator elevation.");
+     const key=(headers.remoteAddress||"local")+":admin",attempt=loginAttempts.get(key)||{count:0,lockedUntil:0};
+     if(attempt.lockedUntil>Date.now())return fail(429,"Too many incorrect administrator PIN attempts. Wait one minute and try again.");
+     const pin=String(body.pin||"");if(!/^\d{1,4}$/.test(pin))return fail(400,"Enter the administrator PIN.");
+     const e=exec("SELECT * FROM employees WHERE active=1").find(row=>verifyPin(pin,row.pin_hash));
+     if(!e||(!e.is_owner&&e.role!=="admin")){attempt.count++;if(attempt.count>=5){attempt.count=0;attempt.lockedUntil=Date.now()+60000;}loginAttempts.set(key,attempt);return fail(401,"Administrator PIN not recognized.");}
+     loginAttempts.delete(key);
+     const sessionToken=crypto.randomBytes(32).toString("base64url"),expires=new Date(Date.now()+12*3600000).toISOString();
+     run("INSERT INTO auth_sessions VALUES(?,?,?,?,?)",[crypto.createHash("sha256").update(sessionToken).digest("hex"),e.id,expires,null,now()]);
+     audit(e,"ADMIN_ELEVATED_ACCESS","employee",e.id,{employeeSessionActorId:actor.id,employeeSessionActor:nameOf(actor)});
+     persist();
+     return result(200,{ok:true,employee:{id:e.id,firstName:e.first_name,lastName:e.last_name,role:e.role,isOwner:!!e.is_owner,mustChangePin:!!e.must_change_pin}},{ "Set-Cookie":["genesis_employee_session="+encodeURIComponent(token)+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200","genesis_session="+encodeURIComponent(sessionToken)+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200"] });
+    }
+    if(body.action==="admin-logout"){
+     if(!actor||(!actor.is_owner&&actor.role!=="admin"))return fail(403,"Administrator access required.");
+     if(token)run("UPDATE auth_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL",[now(),crypto.createHash("sha256").update(token).digest("hex")]);
+     const employeeCookie=String(headers.cookie||"").split(";").map(x=>x.trim()).find(x=>x.startsWith("genesis_employee_session="));
+     const employeeToken=employeeCookie?decodeURIComponent(employeeCookie.slice("genesis_employee_session=".length)):"";
+     const restored=actorFor(employeeToken);
+     audit(actor,"ADMIN_ELEVATION_ENDED","employee",actor.id,{restoredEmployeeId:restored?.id||null});
+     persist();
+     return result(200,{ok:true,employee:restored?{id:restored.id,firstName:restored.first_name,lastName:restored.last_name,role:restored.role,isOwner:!!restored.is_owner,mustChangePin:!!restored.must_change_pin}:null},{ "Set-Cookie":["genesis_session="+encodeURIComponent(employeeToken)+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+(employeeToken?43200:0),"genesis_employee_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"] });
+    }
+   if(body.action==="login"){
      const key=headers.remoteAddress||"local",attempt=loginAttempts.get(key)||{count:0,lockedUntil:0};
      if(attempt.lockedUntil>Date.now())return fail(429,"Too many incorrect PIN attempts. Wait one minute and try again.");
      const pin=String(body.pin||"");if(!/^\d{1,4}$/.test(pin))return fail(400,"Enter your PIN");

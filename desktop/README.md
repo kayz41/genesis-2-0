@@ -79,3 +79,8 @@ The desktop reception interface uses the approved soft salon-plum palette while 
 ## Continuous Windows release validation
 
 Every push to `desktop/salon-de-styles-firebird-migration` is configured to run the Windows desktop validation workflow automatically. The workflow installs dependencies, runs the automated test suite and syntax checks, builds the x64 NSIS installer, and uploads the installer as a GitHub Actions artifact. A release is not considered accepted until that Windows workflow succeeds and the resulting installer has been tested on a Windows workstation.
+
+
+## 0.4.4 release candidate
+
+The approved warm-ivory page background (`#F7F6F2`) is applied without changing the existing menu tile arrangement, panel surfaces, gold borders, button styling or panel contents. Cashier-state and administrator-elevation changes remain separate acceptance items and must not be represented as complete until their tests pass.

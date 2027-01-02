@@ -3,7 +3,7 @@
 **Software:** Project Genesis 2.0 — Salon De Styles  
 **Copyright holder / author:** Kayima Joel  
 **Copyright notice:** Copyright © 2027 Kayima Joel. All rights reserved.  
-**Current release:** 0.4.3
+**Current release:** 0.4.4 (release candidate)
 
 ## Ownership statement
 

@@ -9,7 +9,7 @@ let localStore;
 function isTrustedUrl(rawUrl,localOrigin){try{const u=new URL(rawUrl);return u.origin===localOrigin&&u.protocol==="http:";}catch{return false;}}
 function openExternal(rawUrl){try{const u=new URL(rawUrl);if(u.protocol==="https:"||u.protocol==="http:")shell.openExternal(u.toString());}catch{}}
 async function createWindow(localUrl){
- const win=new BrowserWindow({width:1440,height:960,minWidth:1024,minHeight:700,show:false,title:"Salon De Styles",icon:path.join(__dirname,"assets","salon-de-styles.ico"),backgroundColor:"#0b0c0f",autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,"preload.cjs"),nodeIntegration:false,contextIsolation:true,sandbox:true,webviewTag:false,devTools:!app.isPackaged}});
+ const win=new BrowserWindow({width:1440,height:960,minWidth:1024,minHeight:700,show:false,title:"Salon De Styles",icon:path.join(__dirname,"assets","salon-de-styles.ico"),backgroundColor:"#0F1F4D",autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,"preload.cjs"),nodeIntegration:false,contextIsolation:true,sandbox:true,webviewTag:false,devTools:!app.isPackaged}});
  win.once("ready-to-show",()=>win.show());
  win.webContents.setWindowOpenHandler(({url})=>{openExternal(url);return {action:"deny"};});
  win.webContents.on("will-navigate",(event,url)=>{if(!isTrustedUrl(url,localUrl.origin)){event.preventDefault();openExternal(url);}});
